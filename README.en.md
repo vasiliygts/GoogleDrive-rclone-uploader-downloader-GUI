@@ -225,6 +225,78 @@ gives a nested duplicate (`_BOOKS/BOOKS/BOOKS`); select the parent instead.
 Leave **Dry-run** on for the first run — it shows what would be done without
 changing anything. Especially before `sync` mode.
 
+### Columns and folder sizes
+
+Both trees have a **Size** and a **Modified** column. For files they are
+filled in straight away. For folders the size stays empty until it is
+measured: Google Drive does not report a folder's size while browsing, it has
+to be walked recursively, and doing that for every folder just in case would
+be expensive.
+
+There are three ways to measure:
+
+| Action | What it measures |
+|---|---|
+| **Space** | the selected folders (as in Total Commander) |
+| **Shift+Alt+Enter** | every folder inside the one the cursor is on |
+| `Σ Folder size` | the same as Space, as a button |
+
+Folders are measured **one after another**. Walking a dozen of them in Drive
+at once hits the request limit and yields a `403`, and a local disk gains
+nothing from it either. Past twenty folders the program asks first.
+
+A measured folder fills both columns — **Size** and **Files** — and counts
+towards the summary under the tree from then on.
+
+The file count is a column of its own on purpose: next to the size it made
+`814.1 MB · 1` and `0.0 B · 1` jumble together in one strip, unreadable at a
+glance. For the same reason rows are coloured by magnitude:
+
+| Size | Row colour |
+|---|---|
+| from 1 GB | brown — the heavy ones show at once |
+| 1 MB to 1 GB | ordinary |
+| under 1 MB | grey — the small fry does not distract |
+
+### Sorting
+
+A click on a column heading — **Name**, **Size**, **Files** or **Modified** —
+sorts the level the cursor is on, not the whole tree.
+
+The first click on a column sorts **descending**: the largest, the newest and
+the most numerous end up on top, which is usually what one is after. Clicking
+again reverses the order. The arrow in the heading shows what it is sorted by
+and which way.
+
+Folders always stay above files whatever the order, just as in a file
+manager.
+
+Every other row has a lighter background: without it, on a wide window it is
+hard to follow a name across to the right-hand columns. Colouring the size
+column itself is not possible in `ttk` — in its table the colour belongs to a
+whole row, not to a single cell.
+
+### Collapsing the blocks
+
+Every block of the form — **Disks and cloud**, **Job queue**, **What to do
+with the files**, **Transfer settings**, **Log** — collapses with a click on
+its heading. Collapsed it leaves one line and a grey summary:
+
+```
+▸ What to do with the files  Copy (never deletes) · Overwrite changed files
+▸ Transfer settings          Mixed · two passes — faster · 12 threads
+▸ Job queue                  jobs: 7
+```
+
+The point is not to scroll past the trees and the settings during the
+transfer itself, when they are no longer needed: collapsed trees take 19 px
+instead of 521, and the whole form 189 px instead of 1092 — it fits on screen
+without scrolling, progress and log included.
+
+Each block's state is remembered between runs. «What to do with the files»
+starts collapsed: it is changed rarely, and the summary shows what is picked
+anyway.
+
 ### How much is selected
 
 Under each tree there is a summary of the selected rows:
@@ -314,9 +386,11 @@ you can edit it by hand for a particular case.
 
 ### Small things
 
-* `Σ Folder size` — measures the selected folder on demand (Drive does not
-  report it in listings, a recursive walk is needed)
-* file sizes are shown in the row label, both in the cloud and locally
+* the mouse wheel over combo boxes and spin boxes scrolls the form instead of
+  changing the value — otherwise scrolling past them would silently change
+  the transfer type
+* `Transfer type` is a menu rather than a plain list: the chosen item carries
+  a dot
 * `Add folder…` pins an arbitrary folder as a top-level row of the left tree,
   so you do not have to walk to it from the drive root every time;
   `✕ Remove from tree` removes that row while the folder stays on disk
@@ -343,9 +417,16 @@ File    30.0%  240.0 MB / 800.0 MB  (+1)  ·  Lectures/Testing basics 7.5.mp4
 Size  queue 7.8%  240 MB / 3.0 GB    Files  queue 16.9%  204 / 1205
        · job 23%                            · job 17%
 
-6.1 MB/s (avg 5.8 MB/s) · ETA 15m 00s · checked 4 · errors 0
+6.1 MB/s now · 5.8 MB/s in the job · 4.9 MB/s for the session · ETA 15m 00s
 Queue: job 1 of 2 · actually transferred 200 files, 240.0 MB
 ```
+
+There are three speeds because they measure different things. **Now** is the
+sum over the files in flight and jumps every second. **In the job** is the
+average since the current job started; rclone computes it, and it restarts
+from zero with every new job. **For the session** is the average since Start
+was pressed, over the whole queue — that is the one to judge the remaining
+wait by.
 
 **Queue** and **job** are two different percentages. A job is one
 source → destination pair from the queue (and in two-pass mode, one pass over
@@ -419,6 +500,12 @@ turns writing off. The window keeps the last 5000 lines, the file keeps all.
 | `copy` | adds and updates, deletes nothing |
 | `sync` | mirror — **deletes** everything in the destination that is not in the source |
 | `move` | transfers and deletes the source |
+
+Mode and overwrite sit in a frame of their own, **«What to do with the
+files»**, as radio buttons: every option is visible together with the chosen
+one, and there is no way to switch them by accident. These are the most
+expensive settings — `sync` can delete — so they are deliberately kept out of
+the same row as the rest.
 
 Settings are stored in `%APPDATA%\RcloneSyncGUI\settings.json`. If the panel
 layout ever gets messed up, that file can be deleted.

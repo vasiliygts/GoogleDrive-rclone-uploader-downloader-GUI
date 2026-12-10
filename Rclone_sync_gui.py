@@ -41,6 +41,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import tkinter as tk
@@ -285,6 +286,10 @@ EN = {
         "Transfer type «{name}» · Start will run the queue twice",
     "Тип передачі «{name}» · потоків {n} · {flags}":
         "Transfer type «{name}» · {n} threads · {flags}",
+    "Передача, що вже йде, лишається зі старими налаштуваннями — "
+    "нові подіють з наступного запуску":
+        "A transfer already running keeps the old settings — the new ones "
+        "take effect on the next run",
 
     # --- прогрес / progress ---
     "Прогрес": "Progress",
@@ -304,8 +309,10 @@ EN = {
     "Файли   завдання {pct:5.1f}%   {done} / {total}":
         "Files   job {pct:5.1f}%   {done} / {total}",
     "   ·   завдання {pct:.0f}%": "   ·   job {pct:.0f}%",
-    "{now}/с (сер. {avg}/с)   ·   ETA {eta}   ·   перевірено {checks}   ·   помилок {errors}":
-        "{now}/s (avg {avg}/s)   ·   ETA {eta}   ·   checked {checks}   ·   errors {errors}",
+    "{now}/с зараз   ·   {avg}/с у завданні   ·   {sess}/с за сесію   ·   "
+    "ETA {eta}   ·   перевірено {checks}   ·   помилок {errors}":
+        "{now}/s now   ·   {avg}/s in the job   ·   {sess}/s for the session   ·   "
+        "ETA {eta}   ·   checked {checks}   ·   errors {errors}",
     "Черга: завдання {pos} з {total}   ·   справді передано {n} файлів, {size}":
         "Queue: job {pos} of {total}   ·   actually transferred {n} files, {size}",
     "   ·   обсяг черги ще рахується…": "   ·   still measuring the queue…",
@@ -397,6 +404,34 @@ EN = {
         "Select one or more folders on the right.",
     "Треба виділити зліва одну або кілька тек.":
         "Select one or more folders on the left.",
+    "Назва": "Name",
+    "Обсяг": "Size",
+    "Файлів": "Files",
+    "Дата зміни": "Modified",
+    "Диски й хмара": "Disks and cloud",
+    "Налаштування передачі": "Transfer settings",
+    "завдань: {n}": "jobs: {n}",
+    "{name}  ·  потоків {n}": "{name}  ·  {n} threads",
+    "{name}  ·  два проходи": "{name}  ·  two passes",
+    "тип передачі не вибрано": "no transfer type picked",
+    "рахую…": "measuring…",
+    "недосяжна": "unreachable",
+    "не вийшло": "failed",
+    "{size} · {n}": "{size} · {n}",
+    "{name} — {size}, {n} файлів": "{name} — {size}, {n} files",
+    "Що робити з файлами": "What to do with the files",
+    "— обрати —": "— pick one —",
+    "Рахую обсяг {n} тек, по черзі…": "Measuring {n} folders, one by one…",
+    "Усередині немає тек, які можна порахувати. Для віддаленої теки спершу "
+    "треба її розгорнути, щоб програма побачила вміст.":
+        "There are no folders inside to measure. A remote folder has to be "
+        "expanded first, so the program can see what is in it.",
+    "Порахувати обсяг {n} тек?\n\n"
+    "Кожна обходиться повністю, одна за одною. На Google Drive це може "
+    "зайняти кілька хвилин.":
+        "Measure the size of {n} folders?\n\n"
+        "Each is walked in full, one after another. On Google Drive that may "
+        "take several minutes.",
 
     # --- постановка в чергу / queueing ---
     "Треба виділити зліва папки або файли для вивантаження.":
@@ -699,6 +734,17 @@ RCLONE_PHRASES = [
 # about the fate of a particular file is kept.
 DEBUG_KEEP = ("Unchanged skipping", "Excluded (")
 
+# Колонки обох дерев / the columns of both trees
+TREE_COLS = ("size", "files", "mtime")
+
+# Межі, за якими рядок фарбується: великі помітні, дрібні приглушені.
+# Інакше в стовпчику мішаються ГБ, МБ і Б, і оком їх не розділити.
+# Thresholds the row colour follows: large stands out, small is muted.
+# Otherwise GB, MB and B are jumbled in one column and the eye cannot tell
+# them apart.
+BIG_SIZE = 1024 ** 3
+SMALL_SIZE = 1024 ** 2
+
 # Скільки показувати в журналі. Повний текст пишеться у файл незалежно.
 # How much to show in the log. The full text goes to the file regardless.
 LOG_WIDGET_MAX = 5000      # рядків у вікні / lines kept in the window
@@ -824,6 +870,51 @@ def skip_by_size(job, flags: str) -> str:
         if t == "--min-size" and job.size < limit:
             return tr("менший за {limit}", limit=toks[i + 1])
     return ""
+
+
+def stamp(when) -> str:
+    """Час зміни у вигляді «31.10.2026 21:20».
+
+    Приймає і число від os.stat, і рядок ISO від rclone. Рядок може бути
+    з «Z» або з часткою секунди, довшою за ту, яку розуміє datetime, —
+    тому спершу підрівнюємо, а вже потім переводимо в місцевий час.
+
+    A modification time as «31.10.2026 21:20». Takes both a number from
+    os.stat and an ISO string from rclone. The string may carry «Z» or a
+    fractional part longer than datetime accepts, so it is trimmed first and
+    only then converted to local time.
+    """
+    if when in (None, ""):
+        return ""
+    try:
+        if isinstance(when, (int, float)):
+            dt = datetime.fromtimestamp(when)
+        else:
+            s = str(when).strip().replace("Z", "+00:00")
+            s = re.sub(r"\.(\d{6})\d+", r".\1", s)
+            dt = datetime.fromisoformat(s)
+            if dt.tzinfo is not None:
+                dt = dt.astimezone()
+        return dt.strftime("%d.%m.%Y %H:%M")
+    except (ValueError, OSError, OverflowError):
+        return str(when)[:16].replace("T", " ")
+
+
+def as_ts(when) -> float:
+    """Час зміни числом — ним сортуємо колонку.
+
+    The modification time as a number — the column is sorted by it.
+    """
+    if when in (None, ""):
+        return 0.0
+    if isinstance(when, (int, float)):
+        return float(when)
+    try:
+        s = str(when).strip().replace("Z", "+00:00")
+        s = re.sub(r"\.(\d{6})\d+", r".\1", s)
+        return datetime.fromisoformat(s).timestamp()
+    except (ValueError, OSError, OverflowError):
+        return 0.0
 
 
 def path_ok(p) -> bool:
@@ -1413,6 +1504,58 @@ class RcloneWorker(threading.Thread):
 
 
 # --------------------------------------------------------------------------- #
+#  Блок форми, який згортається / A collapsible block of the form
+# --------------------------------------------------------------------------- #
+
+class Section(ttk.Frame):
+    """Заголовок із «▾», під ним вміст, який можна згорнути.
+
+    Згорнутий лишає рядок заголовка й сірий підсумок — видно, що всередині,
+    не розгортаючи. Стан запам'ятовується між запусками: форма довга, і
+    прокручувати її щоразу до потрібного місця незручно.
+
+    A heading with «▾» and a body that can be collapsed. Collapsed it leaves
+    the heading line and a grey summary, so you can see what is inside
+    without opening it. The state is remembered between runs: the form is
+    long and scrolling to the same place every time is tiresome.
+    """
+
+    def __init__(self, master, title, key, app, opened=True):
+        super().__init__(master)
+        self.app = app
+        self.key = key
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        # саме кнопка, а не значок: згортання має бути видно як дію
+        # a real button rather than a glyph: collapsing must look like an action
+        self.mark = ttk.Button(bar, width=3, command=self.toggle)
+        self.caption = ttk.Label(bar, text=title, cursor="hand2",
+                                 font=("Segoe UI", 9, "bold"))
+        self.summary = ttk.Label(bar, foreground="#777", cursor="hand2")
+        self.mark.pack(side="left")
+        self.caption.pack(side="left", padx=(6, 0))
+        self.summary.pack(side="left", padx=10)
+        self.body = ttk.Frame(self)
+        for w in (bar, self.caption, self.summary):
+            w.bind("<Button-1>", self.toggle)
+        self.opened = bool(app.cfg.get("sections", {}).get(key, opened))
+        self._apply()
+
+    def toggle(self, _evt=None):
+        self.opened = not self.opened
+        self.app.cfg.setdefault("sections", {})[self.key] = self.opened
+        save_cfg(self.app.cfg)
+        self._apply()
+
+    def _apply(self):
+        self.mark.configure(text="−" if self.opened else "+")
+        if self.opened:
+            self.body.pack(fill="both", expand=True)
+        else:
+            self.body.pack_forget()
+
+
+# --------------------------------------------------------------------------- #
 #  Головне вікно / The main window
 # --------------------------------------------------------------------------- #
 
@@ -1457,6 +1600,7 @@ class App(tk.Tk):
         # queue-wide totals: processed, measured up front, and the current run
         self._acc_bytes = self._acc_files = 0
         self._sent_bytes = self._sent_files = 0
+        self._run_t0 = 0         # коли натиснуто Старт / when Start was pressed
         self.plan_bytes = self.plan_files = 0
         self.plan_per = {}       # (id(job), pass) -> (файлів, байтів) / (files, bytes)
         self._cur_key = None
@@ -1466,6 +1610,14 @@ class App(tk.Tk):
         # профіль «обидва проходи» — Старт жене чергу двічі
         # the «both passes» profile — Start runs the queue twice
         self._two_pass = False
+
+        # теки міряються по черзі, щоб не впертись у межу запитів Drive
+        # folders are measured one by one, to stay under Drive's request limit
+        self._size_q = queue.Queue()
+        self._size_thread = None
+        # (колонка, зворотний порядок) окремо для кожного дерева
+        # (column, reversed) kept separately for each tree
+        self._sort = {"l": ("#0", False), "r": ("#0", False)}
 
         # мапа iid -> метадані вузлів дерев / iid -> tree node metadata
         self.lmeta = {}
@@ -1489,6 +1641,9 @@ class App(tk.Tk):
         except tk.TclError:
             pass
         style.configure("Treeview", rowheight=22)
+        # жирні заголовки: смуга колонок має читатись як шапка таблиці
+        # bold headings: the column strip should read as a table header
+        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
         self._bind_clipboard_by_keycode()
 
         # --- закріплена нижня смуга: прогрес і Старт/Стоп поза прокруткою ---
@@ -1517,6 +1672,13 @@ class App(tk.Tk):
         self.canvas.bind("<Configure>",
                          lambda e: self.canvas.itemconfigure(self._inner_id, width=e.width))
         self.bind_all("<MouseWheel>", self._on_wheel)
+        # Tk типово вішає колесо на ttk-список і лічильник: прокрутка форми
+        # повз них мовчки міняла тип передачі й кількість потоків
+        # Tk binds the wheel to ttk combo boxes and spin boxes by default:
+        # scrolling the form past them silently changed the transfer type
+        # and the thread count
+        for cls in ("TCombobox", "TSpinbox"):
+            self.bind_class(cls, "<MouseWheel>", self._wheel_over_control)
 
         # --- верхня панель / top bar ---
         top = ttk.Frame(inner, padding=(8, 6))
@@ -1545,7 +1707,9 @@ class App(tk.Tk):
 
         # --- дерева: власна висота, яка тягнеться смужкою під ними ---
         # --- the trees: their own height, dragged by the strip beneath ---
-        self.tree_area = ttk.Frame(inner, height=int(self.cfg.get("tree_h", 340)))
+        self.sec_trees = Section(inner, "Диски й хмара", "trees", self)
+        self.tree_area = ttk.Frame(self.sec_trees.body,
+                                   height=int(self.cfg.get("tree_h", 340)))
         self.tree_area.pack(fill="x", padx=8, pady=(4, 0))
         # тримати задану висоту, а не підганятись під вміст
         # hold the given height instead of fitting to the content
@@ -1575,7 +1739,8 @@ class App(tk.Tk):
         # a grid wrapper: that way the vertical and horizontal bars do not fight
         lwrap = ttk.Frame(lf)
         lwrap.pack(fill="both", expand=True)
-        self.ltree = ttk.Treeview(lwrap, selectmode="extended", show="tree")
+        self.ltree = ttk.Treeview(lwrap, selectmode="extended",
+                                  show="tree headings", columns=TREE_COLS)
         lsb = ttk.Scrollbar(lwrap, orient="vertical", command=self.ltree.yview)
         lhb = ttk.Scrollbar(lwrap, orient="horizontal", command=self.ltree.xview)
         self.ltree.configure(yscrollcommand=lsb.set, xscrollcommand=lhb.set)
@@ -1584,9 +1749,13 @@ class App(tk.Tk):
         lhb.grid(row=1, column=0, sticky="ew")
         lwrap.rowconfigure(0, weight=1)
         lwrap.columnconfigure(0, weight=1)
-        self.ltree.column("#0", width=420, minwidth=200, stretch=True)
+        self._setup_tree_cols(self.ltree, "l")
         self.ltree.bind("<<TreeviewOpen>>", self._expand_local)
+        self.ltree.bind("<<TreeviewClose>>",
+                        lambda e: self.after_idle(self._restripe, self.ltree))
         self.ltree.bind("<<TreeviewSelect>>", lambda e: self._update_selection("l"))
+        self.ltree.bind("<space>", lambda e: self._size_selected("l"))
+        self.ltree.bind("<Shift-Alt-Return>", lambda e: self._size_children("l"))
 
         self.lbl_lsel = ttk.Label(lf, text="Виділено: —", foreground="#555", anchor="w")
         self.lbl_lsel.pack(fill="x", pady=(3, 0))
@@ -1607,7 +1776,8 @@ class App(tk.Tk):
 
         rwrap = ttk.Frame(rf)
         rwrap.pack(fill="both", expand=True)
-        self.rtree = ttk.Treeview(rwrap, selectmode="extended", show="tree")
+        self.rtree = ttk.Treeview(rwrap, selectmode="extended",
+                                  show="tree headings", columns=TREE_COLS)
         rsb = ttk.Scrollbar(rwrap, orient="vertical", command=self.rtree.yview)
         rhb = ttk.Scrollbar(rwrap, orient="horizontal", command=self.rtree.xview)
         self.rtree.configure(yscrollcommand=rsb.set, xscrollcommand=rhb.set)
@@ -1616,16 +1786,21 @@ class App(tk.Tk):
         rhb.grid(row=1, column=0, sticky="ew")
         rwrap.rowconfigure(0, weight=1)
         rwrap.columnconfigure(0, weight=1)
-        self.rtree.column("#0", width=420, minwidth=200, stretch=True)
+        self._setup_tree_cols(self.rtree, "r")
         self.rtree.bind("<<TreeviewOpen>>", self._expand_remote)
+        self.rtree.bind("<<TreeviewClose>>",
+                        lambda e: self.after_idle(self._restripe, self.rtree))
         self.rtree.bind("<<TreeviewSelect>>", lambda e: self._update_selection("r"))
+        self.rtree.bind("<space>", lambda e: self._size_selected("r"))
+        self.rtree.bind("<Shift-Alt-Return>", lambda e: self._size_children("r"))
 
         self.lbl_rsel = ttk.Label(rf, text="Виділено: —", foreground="#555", anchor="w")
         self.lbl_rsel.pack(fill="x", pady=(3, 0))
 
         # --- смужка зміни висоти дерев (тягнути мишею вгору/вниз) ---
         # --- the strip that resizes the trees (drag it up or down) ---
-        grip = tk.Frame(inner, height=7, bg="#b0b0b0", cursor="sb_v_double_arrow")
+        grip = tk.Frame(self.sec_trees.body, height=7, bg="#b0b0b0",
+                        cursor="sb_v_double_arrow")
         grip.pack(fill="x", padx=8, pady=3)
         grip.bind("<ButtonPress-1>", self._grip_press)
         grip.bind("<B1-Motion>", self._grip_drag)
@@ -1638,7 +1813,8 @@ class App(tk.Tk):
                    command=self._queue_download).pack(side="left", padx=2)
 
         # --- черга / the queue ---
-        qf = ttk.LabelFrame(inner, text="Черга завдань", padding=4)
+        self.sec_queue = Section(inner, "Черга завдань", "queue", self)
+        qf = ttk.Frame(self.sec_queue.body, padding=4)
 
         cols = ("dir", "src", "dst")
         self.qtree = ttk.Treeview(qf, columns=cols, show="headings", height=4, selectmode="extended")
@@ -1653,36 +1829,34 @@ class App(tk.Tk):
         qsb.pack(side="right", fill="y")
         self.qtree.pack(fill="both", expand=True)
 
-        qb = ttk.Frame(inner, padding=(8, 0))
+        qb = ttk.Frame(self.sec_queue.body, padding=(8, 0))
         ttk.Button(qb, text="Видалити з черги", command=self._remove_job).pack(side="left")
         ttk.Button(qb, text="Очистити чергу", command=self._clear_jobs).pack(side="left", padx=4)
         ttk.Button(qb, text="Порахувати обсяг черги", command=self._calc_size).pack(side="left")
 
-        # --- опції / options ---
-        of = ttk.Frame(inner, padding=(8, 6))
-
-        # комбобокси тримають ключі окремо від підписів: підпис перекладний,
-        # вибір визначається позицією, тож зміна мови нічого не збиває
-        # the combo boxes keep keys apart from labels: the label is
-        # translatable and the choice is an index, so switching language
-        # cannot break the selection
-        ttk.Label(of, text="Режим:").grid(row=0, column=0, sticky="w")
+        # --- режим і перезапис окремо: їх міняють рідко, і випадкова зміна
+        #     тут найдорожча, тому вони радіокнопками у власній рамці ---
+        # --- mode and overwrite stand apart: they are changed rarely and an
+        #     accidental change here costs the most, hence radio buttons ---
+        self.sec_mode = Section(inner, "Що робити з файлами", "mode", self,
+                                opened=False)
+        mf = ttk.Frame(self.sec_mode.body, padding=(8, 4))
         self.var_mode = tk.StringVar(value=self.cfg.get("mode", "copy"))
-        self.MODE_KEYS = list(MODES)
-        cb_mode = ttk.Combobox(of, width=42, state="readonly")
-        cb_mode.grid(row=0, column=1, sticky="w", padx=4)
-        cb_mode.bind("<<ComboboxSelected>>",
-                     lambda e: self.var_mode.set(self.MODE_KEYS[cb_mode.current()]))
-        self.cb_mode = cb_mode
-
-        ttk.Label(of, text="Перезапис:").grid(row=0, column=2, sticky="w", padx=(14, 0))
         self.var_ow = tk.StringVar(value=self.cfg.get("overwrite", "always"))
-        self.OW_KEYS = list(OVERWRITE)
-        cb_ow = ttk.Combobox(of, width=38, state="readonly")
-        cb_ow.grid(row=0, column=3, sticky="w", padx=4)
-        cb_ow.bind("<<ComboboxSelected>>",
-                   lambda e: self.var_ow.set(self.OW_KEYS[cb_ow.current()]))
-        self.cb_ow = cb_ow
+        ttk.Label(mf, text="Режим:").grid(row=0, column=0, sticky="w")
+        ttk.Label(mf, text="Перезапис:").grid(row=0, column=1, sticky="w",
+                                              padx=(28, 0))
+        for r, (k, v) in enumerate(MODES.items(), start=1):
+            ttk.Radiobutton(mf, text=v, value=k, variable=self.var_mode)\
+                .grid(row=r, column=0, sticky="w")
+        for r, (k, v) in enumerate(OVERWRITE.items(), start=1):
+            ttk.Radiobutton(mf, text=v, value=k, variable=self.var_ow)\
+                .grid(row=r, column=1, sticky="w", padx=(28, 0))
+        mf.columnconfigure(2, weight=1)
+
+        # --- решта опцій / the rest of the options ---
+        self.sec_opts = Section(inner, "Налаштування передачі", "opts", self)
+        of = ttk.Frame(self.sec_opts.body, padding=(8, 6))
 
         self.var_dry = tk.BooleanVar(value=True)
         ttk.Checkbutton(of, text="Dry-run (лише перевірка)", variable=self.var_dry)\
@@ -1697,13 +1871,24 @@ class App(tk.Tk):
         # згори вниз — вибір типу передачі, пояснення, отримані прапорці.
         # The profile sits ABOVE the flags because it fills them in, so it
         # reads top to bottom: pick a type, read why, see the flags you got.
-        ttk.Label(of, text="Тип передачі:").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        #
+        # Радіокнопки, а не список: обраний тип видно кружечком, і жодна
+        # прокрутка чи необережний клік його не перемкнуть. Місця вони
+        # забирають багато, але цей блок згортається в один рядок.
+        # Radio buttons rather than a list: the chosen type carries a dot and
+        # no scroll or stray click can switch it. They take a lot of room,
+        # but this block folds into a single line.
+        ttk.Label(of, text="Тип передачі:").grid(row=2, column=0, sticky="nw",
+                                                 pady=(8, 0))
         self.PROF_KEYS = list(PROFILES)
-        self.cb_profile = ttk.Combobox(of, width=58, state="readonly")
-        self.cb_profile.grid(row=2, column=1, columnspan=2, sticky="we", padx=4, pady=(8, 0))
-        self.cb_profile.bind("<<ComboboxSelected>>", self._apply_profile)
+        self.var_prof = tk.StringVar(value=self.cfg.get("profile", ""))
+        pbox = ttk.Frame(of)
+        pbox.grid(row=2, column=1, columnspan=2, sticky="we", padx=4, pady=(8, 0))
+        for k in self.PROF_KEYS:
+            ttk.Radiobutton(pbox, text=k, value=k, variable=self.var_prof,
+                            command=self._apply_profile).pack(anchor="w")
         ttk.Button(of, text="?  Довідка з прапорців", command=self._show_flag_help)\
-            .grid(row=2, column=3, sticky="w", padx=4, pady=(8, 0))
+            .grid(row=2, column=3, sticky="nw", padx=4, pady=(8, 0))
 
         self.lbl_profile = ttk.Label(of, text="Тип передачі підбирає прапорці "
                                                "й кількість потоків",
@@ -1758,7 +1943,8 @@ class App(tk.Tk):
         self.lbl_cur.pack(fill="x")
 
         # --- лог / the log ---
-        lg = ttk.LabelFrame(inner, text="Журнал", padding=4)
+        self.sec_log = Section(inner, "Журнал", "log", self)
+        lg = ttk.Frame(self.sec_log.body, padding=4)
 
         gwrap = ttk.Frame(lg)
         gwrap.pack(fill="both", expand=True)
@@ -1831,14 +2017,32 @@ class App(tk.Tk):
         # The scrollable part, in the usual top-to-bottom order. top and
         # self.tree_area with its strip are already packed above.
         panes.pack(fill="both", expand=True)     # усередині / inside self.tree_area
-        mid.pack(fill="x")
         qf.pack(fill="x", padx=8, pady=4)
         qb.pack(fill="x")
+        mf.pack(fill="x", padx=8, pady=(2, 4))
         of.pack(fill="x")
-        lg.pack(fill="x", padx=8, pady=(4, 8))
+        lg.pack(fill="x", padx=8, pady=(2, 8))
+
+        self.sec_trees.pack(fill="x", padx=8, pady=(4, 0))
+        mid.pack(fill="x")
+        self.sec_queue.pack(fill="x", padx=8, pady=(4, 0))
+        self.sec_mode.pack(fill="x", padx=8, pady=(4, 0))
+        self.sec_opts.pack(fill="x", padx=8, pady=(4, 0))
+        self.sec_log.pack(fill="x", padx=8, pady=(4, 8))
+
+        # підсумки згорнутих блоків мають оновлюватись самі
+        # the collapsed blocks' summaries have to keep themselves current
+        for v in (self.var_mode, self.var_ow, self.var_tr):
+            v.trace_add("write", lambda *_: self._sync_summaries())
 
         self._snap_texts()
         self._retranslate()
+        # тип передачі з минулого разу: позначку й стан кнопки відновлюємо,
+        # прапорці не чіпаємо
+        # the transfer type from last time: the mark and the button state are
+        # restored, the flags are left alone
+        if self.var_prof.get() in PROFILES:
+            self._apply_profile(restore=True)
 
     # ---------------- мова інтерфейсу / UI language ---------------- #
 
@@ -1857,7 +2061,12 @@ class App(tk.Tk):
         live = {self.lbl_job, self.lbl_stats, self.lbl_queue, self.lbl_cur,
                 self.lbl_pb, self.lbl_pbf, self.lbl_pb1, self.lbl_level,
                 self.lbl_lsel, self.lbl_rsel, self.lbl_profile,
-                self.btn_start, self.btn_logfile}
+                self.btn_start, self.btn_logfile,
+                self.sec_trees.summary, self.sec_queue.summary,
+                self.sec_mode.summary, self.sec_opts.summary,
+                self.sec_log.summary, self.sec_trees.mark,
+                self.sec_queue.mark, self.sec_mode.mark,
+                self.sec_opts.mark, self.sec_log.mark}
         self._orig = []
 
         def walk(w):
@@ -1897,20 +2106,14 @@ class App(tk.Tk):
             self.log_menu.entryconfigure(i, label=tr(src))
         self.log_menu.entryconfigure(3, label=tr("Копіювати весь журнал"))
 
-        self.cb_mode["values"] = [tr(MODES[k]) for k in self.MODE_KEYS]
-        self.cb_mode.current(self.MODE_KEYS.index(self.var_mode.get()))
-        self.cb_ow["values"] = [tr(OVERWRITE[k]) for k in self.OW_KEYS]
-        self.cb_ow.current(self.OW_KEYS.index(self.var_ow.get()))
+        self._sync_headings("l")
+        self._sync_headings("r")
 
-        picked = self.cb_profile.current()
-        self.cb_profile["values"] = [tr(k) for k in self.PROF_KEYS]
-        if picked >= 0:
-            self.cb_profile.current(picked)
-            self.lbl_profile.configure(
-                text="ⓘ  " + tr(PROFILES[self.PROF_KEYS[picked]].get("note", "")))
-        else:
-            self.lbl_profile.configure(
-                text=tr("Тип передачі підбирає прапорці й кількість потоків"))
+        picked = self.var_prof.get()
+        self.lbl_profile.configure(
+            text="ⓘ  " + tr(PROFILES[picked].get("note", ""))
+            if picked in PROFILES
+            else tr("Тип передачі підбирає прапорці й кількість потоків"))
 
         self.cb_level["values"] = [tr(k) for k in self.LVL_KEYS]
         self.cb_level.current(
@@ -1921,6 +2124,7 @@ class App(tk.Tk):
             text=tr("▶  Старт (2 проходи)") if self._two_pass else tr("▶  Старт"))
         self._sync_logfile_button()
         self._sync_level_hint()
+        self._sync_summaries()
         self._update_selection("l")
         self._update_selection("r")
         if not (self.worker and self.worker.is_alive()):
@@ -1958,18 +2162,25 @@ class App(tk.Tk):
         for cls in ("TEntry", "Entry", "Text", "TCombobox", "TSpinbox"):
             self.bind_class(cls, "<Control-KeyPress>", handler, add="+")
 
-    def _apply_profile(self, _evt=None):
+    def _apply_profile(self, _evt=None, restore=False):
         """Профіль виставляє і прапорці, і потоки — одним вибором.
 
-        One choice sets both the flags and the thread count.
+        restore=True — відновлення стану при запуску: тип підсвічуємо, але
+        прапорці лишаємо ті, що були збережені, бо їх могли правити руками.
+
+        One choice sets both the flags and the thread count. restore=True is
+        the state restored at start-up: the type is marked, but the flags are
+        left as saved, since they may have been edited by hand.
         """
-        i = self.cb_profile.current()
-        if i < 0:
+        name = self.var_prof.get()
+        prof = PROFILES.get(name)
+        if not prof:
             return
-        name = self.PROF_KEYS[i]
-        prof = PROFILES[name]
         self._two_pass = bool(prof.get("two_pass"))
         self.lbl_profile.configure(text="ⓘ  " + tr(prof.get("note", "")))
+        if not restore:
+            self.cfg["profile"] = name
+            save_cfg(self.cfg)
 
         if self._two_pass:
             # прапорці й потоки задають самі проходи — щоб не збивати з пантелику,
@@ -1980,17 +2191,38 @@ class App(tk.Tk):
             self.ent_flags.configure(state="disabled")
             self.sp_tr.configure(state="disabled")
             self.btn_start.configure(text=tr("▶  Старт (2 проходи)"))
+        else:
+            self.ent_flags.configure(state="normal")
+            self.sp_tr.configure(state="normal")
+            self.btn_start.configure(text=tr("▶  Старт"))
+            if not restore:
+                self.var_flags.set(prof["flags"])
+                self.var_tr.set(prof["transfers"])
+
+        # підсумок оновлюємо в обох гілках: раніше двопрохідний тип виходив
+        # звідси раніше, і згорнутий блок далі показував попередній вибір
+        # the summary is refreshed in both branches: the two-pass type used to
+        # leave early, so a collapsed block kept showing the previous choice
+        self._sync_summaries()
+        if restore:
+            return
+        if self._two_pass:
             self._log(tr("Тип передачі «{name}» · Старт прожене чергу двічі",
                          name=tr(name)))
-            return
+        else:
+            self._log(tr("Тип передачі «{name}» · потоків {n} · {flags}",
+                         name=tr(name), n=prof["transfers"], flags=prof["flags"]))
+        self._warn_running()
 
-        self.ent_flags.configure(state="normal")
-        self.sp_tr.configure(state="normal")
-        self.btn_start.configure(text=tr("▶  Старт"))
-        self.var_flags.set(prof["flags"])
-        self.var_tr.set(prof["transfers"])
-        self._log(tr("Тип передачі «{name}» · потоків {n} · {flags}",
-                     name=tr(name), n=prof["transfers"], flags=prof["flags"]))
+    def _warn_running(self):
+        """Нагадати, що зміна налаштувань не чіпає передачу, яка вже йде.
+
+        A reminder that changing the settings does not touch a transfer that
+        is already running.
+        """
+        if self.worker and self.worker.is_alive():
+            self._log(tr("Передача, що вже йде, лишається зі старими "
+                         "налаштуваннями — нові подіють з наступного запуску"))
 
     def _show_flag_help(self):
         win = tk.Toplevel(self)
@@ -2109,6 +2341,7 @@ class App(tk.Tk):
             iid = self.ltree.insert("", "end", text=r, open=False)
             self.lmeta[iid] = {"path": r, "dir": True, "loaded": False}
             self.ltree.insert(iid, "end", text="…")
+        self._restripe(self.ltree)
 
     def _add_local_root(self):
         p = filedialog.askdirectory(title=tr("Додати теку в дерево"))
@@ -2153,6 +2386,7 @@ class App(tk.Tk):
 
     def _expand_local(self, _evt):
         self._expand_local_node(self.ltree.focus())
+        self._restripe(self.ltree)
 
     def _expand_local_node(self, iid):
         meta = self.lmeta.get(iid)
@@ -2177,18 +2411,21 @@ class App(tk.Tk):
                 continue
             if not isdir and not self.var_showfiles_l.get():
                 continue
-            size = None
-            if not isdir:
-                try:
-                    size = p.stat().st_size
-                except OSError:
-                    pass
-            label = ("📁 " if isdir else "📄 ") + p.name
-            if size is not None:
-                label += f"   ({human(size)})"
-            child = self.ltree.insert(iid, "end", text=label)
+            size, mtime = None, None
+            try:
+                st = p.stat()
+                mtime = st.st_mtime
+                if not isdir:
+                    size = st.st_size
+            except OSError:
+                pass
+            child = self.ltree.insert(
+                iid, "end", text=("📁 " if isdir else "📄 ") + p.name,
+                values=("" if size is None else human(size), "", stamp(mtime)),
+                tags=self.size_tag(size))
             self.lmeta[child] = {"path": str(p), "dir": isdir,
-                                 "loaded": not isdir, "size": size}
+                                 "loaded": not isdir, "size": size,
+                                 "mtime": as_ts(mtime)}
             if isdir:
                 self.ltree.insert(child, "end", text="…")
             shown += 1
@@ -2213,11 +2450,16 @@ class App(tk.Tk):
         iid = self.rtree.insert("", "end", text=root, open=False)
         self.rmeta[iid] = {"path": "", "dir": True, "loaded": False}
         self.rtree.insert(iid, "end", text="…")
+        self._restripe(self.rtree)
 
     def _lsjson(self, rpath: str, prefix: str, show_files: bool):
         # prefix/show_files приходять з головного потоку: tkinter не потокобезпечний
         # prefix/show_files come from the main thread: tkinter is not thread-safe
-        cmd = [self.rclone, "lsjson", prefix + rpath, "--no-modtime"]
+        # час зміни потрібен для колонки; на Drive він приходить тією самою
+        # відповіддю, тож зайвих запитів --no-modtime тут уже не заощадить
+        # the modification time is needed for the column; on Drive it arrives
+        # in the same response, so --no-modtime would save nothing here
+        cmd = [self.rclone, "lsjson", prefix + rpath]
         if not show_files:
             cmd.append("--dirs-only")
         r = run_capture(cmd, timeout=120)
@@ -2282,15 +2524,18 @@ class App(tk.Tk):
             isdir = bool(it.get("IsDir"))
             name = it.get("Name", "")
             size = None if isdir else it.get("Size")
-            label = ("📁 " if isdir else "📄 ") + name
-            if size is not None:
-                label += f"   ({human(size)})"
-            child = self.rtree.insert(iid, "end", text=label)
+            child = self.rtree.insert(
+                iid, "end", text=("📁 " if isdir else "📄 ") + name,
+                values=("" if size is None else human(size), "",
+                        stamp(it.get("ModTime"))),
+                tags=self.size_tag(size))
             full = f"{base}/{name}" if base else name
             self.rmeta[child] = {"path": full, "dir": isdir, "loaded": not isdir,
-                                 "name": name, "size": size}
+                                 "name": name, "size": size,
+                                 "mtime": as_ts(it.get("ModTime"))}
             if isdir:
                 self.rtree.insert(child, "end", text="…")
+        self._restripe(self.rtree)
 
     def _mkdir_remote(self):
         sel = self.rtree.selection()
@@ -2373,6 +2618,156 @@ class App(tk.Tk):
         """
         self.tree_area.configure(
             height=max(160, self._grip_h0 + (e.y_root - self._grip_y0)))
+
+    def _setup_tree_cols(self, tree, which):
+        """Назва, обсяг і дата зміни — однаково в обох деревах.
+
+        Клік по заголовку сортує той рівень, на якому стоїть курсор.
+        ttk не вміє фарбувати окрему клітинку, лише цілий рядок, тому
+        колонки розділяємо тим, що можемо: вирівнюванням, смужками через
+        рядок і кольором для порахованих тек.
+
+        The name, the size and the modification date — the same in both
+        trees. A click on a heading sorts the level the cursor is on. ttk
+        cannot colour a single cell, only a whole row, so the columns are
+        told apart by what is available: alignment, alternating stripes and
+        a colour for the folders that have been measured.
+        """
+        tree.column("#0", width=290, minwidth=160, stretch=True)
+        tree.column("size", width=90, minwidth=70, anchor="e", stretch=False)
+        tree.column("files", width=60, minwidth=45, anchor="e", stretch=False)
+        tree.column("mtime", width=125, minwidth=90, anchor="e", stretch=False)
+        for col in ("#0",) + TREE_COLS:
+            tree.heading(col, command=lambda c=col, w=which: self._sort_by(w, c))
+        tree.tag_configure("odd", background="#eef2f7")
+        tree.tag_configure("big", foreground="#8f3b00")
+        tree.tag_configure("small", foreground="#8a8a8a")
+
+    def _restripe(self, tree):
+        """Світліше тло через рядок — щоб око доводило до правих колонок.
+
+        A lighter background on every other row, so the eye reaches the
+        right-hand columns.
+        """
+        n = 0
+
+        def walk(parent):
+            nonlocal n
+            for iid in tree.get_children(parent):
+                keep = [t for t in tree.item(iid, "tags") if t not in ("odd", "even")]
+                tree.item(iid, tags=keep + ["odd" if n % 2 else "even"])
+                n += 1
+                if tree.item(iid, "open"):
+                    walk(iid)
+
+        walk("")
+
+    def _sort_by(self, which, col):
+        """Сортує рівень, на якому стоїть курсор; теки завжди вище файлів.
+
+        Sorts the level the cursor is on; folders always stay above files.
+        """
+        tree = self.rtree if which == "r" else self.ltree
+        metas = self.rmeta if which == "r" else self.lmeta
+        focus = tree.focus()
+        parent = tree.parent(focus) if focus else ""
+        kids = list(tree.get_children(parent))
+        if len(kids) < 2:
+            return
+        was, rev = self._sort[which]
+        # нова колонка — одразу за спаданням: найбільше й найновіше цікавить
+        # першим; повторний клік по тій самій перевертає
+        # a new column starts descending: the largest and the newest are what
+        # one looks for first; clicking the same column again reverses it
+        rev = (not rev) if was == col else True
+        self._sort[which] = (col, rev)
+
+        def key(iid):
+            m = metas.get(iid)
+            if m is None:                    # службовий рядок / a service row
+                return (0, "")
+            if col == "size":
+                return (m.get("size") or 0, "")
+            if col == "files":
+                return (m.get("files") or 0, "")
+            if col == "mtime":
+                return (m.get("mtime") or 0, "")
+            return (0, tree.item(iid, "text").lower())
+
+        # два стійких проходи: спершу за колонкою, потім групами, щоб
+        # зворотний порядок не підняв файли над теками
+        # two stable passes: by the column, then by group, so that reversing
+        # does not lift files above folders
+        kids.sort(key=key, reverse=rev)
+        kids.sort(key=lambda i: 0 if metas.get(i, {}).get("dir")
+                  else (1 if i in metas else 2))
+        for idx, iid in enumerate(kids):
+            tree.move(iid, parent, idx)
+        self._restripe(tree)
+        self._sync_headings(which)
+
+    def _sync_summaries(self):
+        """Що показує згорнутий блок замість себе.
+
+        What a collapsed block shows in place of itself.
+        """
+        self.sec_queue.summary.configure(
+            text=tr("завдань: {n}", n=len(self.jobs)))
+        self.sec_mode.summary.configure(
+            text=f"{tr(MODES[self.var_mode.get()])}  ·  "
+                 f"{tr(OVERWRITE[self.var_ow.get()])}")
+        name = self.var_prof.get()
+        if name not in PROFILES:
+            txt = tr("тип передачі не вибрано")
+        elif self._two_pass:
+            txt = tr("{name}  ·  два проходи", name=tr(name))
+        else:
+            txt = tr("{name}  ·  потоків {n}", name=tr(name), n=self.var_tr.get())
+        self.sec_opts.summary.configure(text=txt)
+
+    def _sync_headings(self, which):
+        tree = self.rtree if which == "r" else self.ltree
+        col, rev = self._sort[which]
+        for c, src in (("#0", "Назва"), ("size", "Обсяг"),
+                       ("files", "Файлів"), ("mtime", "Дата зміни")):
+            mark = (" ▼" if rev else " ▲") if c == col else ""
+            tree.heading(c, text=tr(src) + mark)
+
+    @staticmethod
+    def size_tag(size):
+        """Один тег на величину: великі виділяються, дрібні блякнуть.
+
+        One tag per magnitude: large ones stand out, small ones fade.
+        """
+        if size is None:
+            return []
+        if size >= BIG_SIZE:
+            return ["big"]
+        if size < SMALL_SIZE:
+            return ["small"]
+        return []
+
+    def _set_size_cell(self, which, iid, text, count="", size=None):
+        tree = self.rtree if which == "r" else self.ltree
+        if not tree.exists(iid):
+            return
+        tree.set(iid, "size", text)
+        tree.set(iid, "files", count)
+        keep = [t for t in tree.item(iid, "tags") if t not in ("big", "small")]
+        tree.item(iid, tags=keep + self.size_tag(size))
+
+    def _wheel_over_control(self, e):
+        """Колесо над списком чи лічильником гортає форму, а не змінює значення.
+
+        Класова прив'язка спрацьовує раніше за загальну, тож гортаємо тут
+        самі й зупиняємо подальшу обробку.
+
+        Over a combo box or a spin box the wheel scrolls the form instead of
+        changing the value. The class binding fires before the general one,
+        so the scrolling is done here and further handling is stopped.
+        """
+        self.canvas.yview_scroll(-2 if e.delta > 0 else 2, "units")
+        return "break"
 
     def _on_wheel(self, e):
         """Колесо гортає форму; дерева і журнал прокручують себе самі.
@@ -2542,20 +2937,6 @@ class App(tk.Tk):
 
     # ------- розмір тек (на вимогу, для обох дерев) / folder sizes --------- #
 
-    def _base_label(self, which: str, iid) -> str:
-        """Підпис вузла без дописаного розміру ("r" — хмара, "l" — локальне).
-
-        A node's label without the appended size ("r" cloud, "l" local).
-        """
-        if which == "r":
-            meta = self.rmeta.get(iid) or {}
-            name = meta.get("name")
-            return f"📁 {name}" if name else self._remote_prefix()
-        path = (self.lmeta.get(iid) or {}).get("path", "")
-        name = Path(path).name
-        # корінь диска — просто «C:\» / a drive root is just «C:\»
-        return f"📁 {name}" if name else path
-
     def _calc_remote_size(self):
         """Drive не віддає розмір теки у списку — рахуємо рекурсивно, лише на вимогу.
 
@@ -2578,16 +2959,88 @@ class App(tk.Tk):
         if not sel:
             messagebox.showinfo(APP_NAME, empty_msg)
             return
-        tree = self.rtree if which == "r" else self.ltree
         for iid in sel:
-            base = self._base_label(which, iid)
             if which == "r" and "\\" in self.rmeta[iid]["path"]:
-                tree.item(iid, text=tr("{base}   (недосяжна через «\\» в назві)",
-                                       base=base))
+                self._set_size_cell(which, iid, tr("недосяжна"))
                 continue
-            tree.item(iid, text=tr("{base}   (рахую…)", base=base))
-            threading.Thread(target=self._size_worker,
-                             args=(which, iid, targets[iid]), daemon=True).start()
+            self._set_size_cell(which, iid, tr("рахую…"))
+            self._size_q.put((which, iid, targets[iid]))
+        self._run_size_queue()
+
+    def _run_size_queue(self):
+        """Теки міряються по черзі, одна за одною.
+
+        Паралельний обхід десятка тек у Drive упирається в межу запитів
+        і дає 403; та й локальний диск від цього не швидший.
+
+        Folders are measured one after another: walking a dozen of them in
+        Drive at once hits the request limit and yields a 403, and a local
+        disk gains nothing from it either.
+        """
+        if self._size_thread and self._size_thread.is_alive():
+            return
+
+        def loop():
+            while True:
+                try:
+                    which, iid, target = self._size_q.get_nowait()
+                except queue.Empty:
+                    return
+                self._size_worker(which, iid, target)
+
+        self._size_thread = threading.Thread(target=loop, daemon=True)
+        self._size_thread.start()
+
+    def _size_selected(self, which):
+        """Пробіл — обсяг виділених тек. / Space: the size of selected folders."""
+        if which == "r":
+            self._calc_remote_size()
+        else:
+            self._calc_local_size()
+        return "break"
+
+    def _size_children(self, which):
+        """Shift+Alt+Enter — обсяг усіх тек усередині поточної.
+
+        Як у Total Commander: стаєш на теку й отримуєш розміри всього, що
+        в ній лежить. Якщо нічого не виділено, беремо верхній рівень.
+
+        Shift+Alt+Enter: the size of every folder inside the current one, as
+        in Total Commander. With nothing selected the top level is used.
+        """
+        tree = self.rtree if which == "r" else self.ltree
+        metas = self.rmeta if which == "r" else self.lmeta
+        focus = tree.focus()
+        if focus and metas.get(focus, {}).get("dir"):
+            if which == "r":
+                self._expand_remote_node(focus)
+            else:
+                self._expand_local_node(focus)
+            parent = focus
+        else:
+            parent = tree.parent(focus) if focus else ""
+
+        kids = [i for i in tree.get_children(parent)
+                if metas.get(i, {}).get("dir")]
+        if not kids:
+            messagebox.showinfo(APP_NAME, tr(
+                "Усередині немає тек, які можна порахувати. Для віддаленої "
+                "теки спершу треба її розгорнути, щоб програма побачила вміст."))
+            return "break"
+        if len(kids) > 20 and not messagebox.askyesno(APP_NAME, tr(
+                "Порахувати обсяг {n} тек?\n\n"
+                "Кожна обходиться повністю, одна за одною. На Google Drive "
+                "це може зайняти кілька хвилин.", n=len(kids))):
+            return "break"
+
+        if which == "r":
+            prefix = self._remote_prefix()
+            targets = {i: prefix + self.rmeta[i]["path"] for i in kids}
+        else:
+            targets = {i: self.lmeta[i]["path"] for i in kids}
+        self._log(tr("Рахую обсяг {n} тек, по черзі…", n=len(kids)))
+        self._start_size(which, kids, targets, "")
+        return "break"
 
     def _size_worker(self, which, iid, target):
         try:
@@ -2605,14 +3058,15 @@ class App(tk.Tk):
         tree = self.rtree if which == "r" else self.ltree
         if not tree.exists(iid):
             return
-        base = self._base_label(which, iid)
         meta = (self.rmeta if which == "r" else self.lmeta).get(iid)
         if err:
-            tree.item(iid, text=tr("{base}   (не порахувалось)", base=base))
+            self._set_size_cell(which, iid, tr("не вийшло"))
             self._log(tr("size: {err}", err=err))
         else:
-            tree.item(iid, text=tr("{base}   [{size} · {n} файлів]",
-                                   base=base, size=human(nbytes), n=count))
+            self._set_size_cell(which, iid, human(nbytes),
+                                count=count, size=nbytes)
+            self._log(tr("{name} — {size}, {n} файлів",
+                         name=tree.item(iid, "text"), size=human(nbytes), n=count))
             if meta is not None:
                 # тепер тека враховується в підсумку / now it counts in the total
                 meta["size"] = nbytes
@@ -2677,6 +3131,7 @@ class App(tk.Tk):
         iid = self.qtree.insert("", "end",
                                 values=(arrow, job.src, job.dst_full(self.var_mode.get())))
         self.job_rows[id(job)] = iid
+        self._sync_summaries()
         if self.worker and self.worker.is_alive():
             self._log(tr("Додано в чергу під час роботи: {name} — "
                          "піде одразу після поточних", name=job.name))
@@ -2723,12 +3178,14 @@ class App(tk.Tk):
                 job = self.jobs.pop(idx)
                 self.job_rows.pop(id(job), None)
                 self.job_state.pop(id(job), None)
+        self._sync_summaries()
 
     def _clear_jobs(self):
         self.qtree.delete(*self.qtree.get_children())
         self.jobs.clear()
         self.job_rows.clear()
         self.job_state.clear()
+        self._sync_summaries()
 
     def _calc_size(self):
         if not self.jobs:
@@ -2801,6 +3258,7 @@ class App(tk.Tk):
         self.plan_per.clear()
         self._cur_key = None
         self._last_st = {}
+        self._run_t0 = time.time()
         self._log("=" * 70)
         self._log(tr("СТАРТ · режим={mode} · перезапис={ow} · dry-run={dry}",
                      mode=mode, ow=self.var_ow.get(),
@@ -2883,10 +3341,17 @@ class App(tk.Tk):
         # the current speed is the sum over the files in flight; rclone's own
         # «speed» is an average since the start, so it sags during pauses
         now = sum((t.get("speed") or 0) for t in cur)
+        # rclone рахує середню від початку СВОГО запуску, тобто одного
+        # завдання; середню по всій передачі доводиться рахувати самим
+        # rclone averages from the start of ITS run, that is one job; the
+        # average over the whole transfer has to be computed here
+        el = time.time() - self._run_t0 if self._run_t0 else 0
+        sent = self._sent_bytes + (st.get("bytes", 0) or 0)
+        sess = (sent / el) if el >= 1 else 0
         self.lbl_stats.configure(text=tr(
-            "{now}/с (сер. {avg}/с)   ·   ETA {eta}   ·   "
-            "перевірено {checks}   ·   помилок {errors}",
-            now=human(now), avg=human(st.get("speed")),
+            "{now}/с зараз   ·   {avg}/с у завданні   ·   {sess}/с за сесію   ·   "
+            "ETA {eta}   ·   перевірено {checks}   ·   помилок {errors}",
+            now=human(now), avg=human(st.get("speed")), sess=human(sess),
             eta=human_time(st.get("eta")),
             checks=st.get("checks", 0), errors=st.get("errors", 0)))
         self._show_queue_total()
