@@ -503,6 +503,12 @@ been connected to it yet. That is the
 second monitor. The program brings it back to a visible place on the next
 start.
 
+**«Drives that answered with an error» in the log** — Windows could tell
+nothing about that drive letter. Usually an empty card reader or a virtual
+drive (Google Drive for desktop, for instance) that has not mounted yet. The
+drive stays in the tree: if it comes up everything works, and until then
+expanding it shows «no access».
+
 **`403 rate limit` errors in the log** — what limits you is Google's quota,
 not your connection. With an empty `client_id` that quota is shared by all
 rclone users, and your own `--tpslimit` barely changes anything. The cure is

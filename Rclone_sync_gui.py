@@ -241,6 +241,10 @@ EN = {
         "To delete a folder from disk use «🗑 Delete».",
     "Прибрано з дерева (на диску лишилась): {path}":
         "Removed from the tree (kept on disk): {path}",
+    "Диски, що відповіли помилкою: {list}. Зазвичай це кардридер без картки "
+    "або віртуальний диск, який ще не підмонтувався.":
+        "Drives that answered with an error: {list}. Usually an empty card "
+        "reader or a virtual drive that has not mounted yet.",
 
     # --- напрямок і черга / direction and queue ---
     "⬆  Вивантажити виділене  →  у виділену теку хмари":
@@ -628,7 +632,7 @@ def find_rclone() -> str:
     # портативний rclone поруч зі скриптом має пріоритет над системним
     # a portable rclone next to the script wins over a system-wide one
     here = Path(__file__).resolve().parent / ("rclone.exe" if os.name == "nt" else "rclone")
-    if here.exists():
+    if path_ok(here):
         return str(here)
     p = shutil.which("rclone")
     if p:
@@ -642,7 +646,7 @@ def find_rclone() -> str:
         "/usr/local/bin/rclone",
     ]
     for c in candidates:
-        if Path(c).exists():
+        if path_ok(c):
             return c
     return ""
 
@@ -820,6 +824,35 @@ def skip_by_size(job, flags: str) -> str:
         if t == "--min-size" and job.size < limit:
             return tr("менший за {limit}", limit=toks[i + 1])
     return ""
+
+
+def path_ok(p) -> bool:
+    """Чи є такий шлях. Будь-яка помилка означає «ні».
+
+    Path.exists() ковтає не всі помилки Windows: кардридер без картки чи
+    віртуальний диск, який ще не піднявся, віддають WinError 87, і він
+    летить далі. Через це програма падала ще до появи вікна.
+
+    Whether a path is there, with any error meaning «no». Path.exists()
+    does not swallow every Windows error: an empty card reader or a virtual
+    drive that has not mounted yet answers WinError 87, which propagates and
+    used to crash the program before the window appeared.
+    """
+    try:
+        return Path(p).exists()
+    except (OSError, ValueError):
+        return False
+
+
+def drive_state(d: str):
+    """(чи є диск, назва помилки) — щоб відрізнити «немає» від «не озвався».
+
+    (present, error name) — so that «absent» can be told from «did not answer».
+    """
+    try:
+        return Path(d).exists(), ""
+    except (OSError, ValueError) as e:
+        return True, e.__class__.__name__
 
 
 def same_path(p: str) -> str:
@@ -1405,7 +1438,7 @@ class App(tk.Tk):
         saved = (self.cfg.get("rclone") or "").strip()
         # збережений шлях міг протухнути (перенесли теку) — тоді шукаємо заново
         # the saved path may be stale (the folder moved) — then look again
-        self.rclone = saved if (saved and Path(saved).exists()) else find_rclone()
+        self.rclone = saved if (saved and path_ok(saved)) else find_rclone()
         self.remotes = []
         self.q = queue.Queue()
         self.worker = None
@@ -2002,7 +2035,7 @@ class App(tk.Tk):
 
     def _check_rclone(self):
         exe = self.var_rclone.get().strip()
-        if not exe or not (Path(exe).exists() or shutil.which(exe)):
+        if not exe or not (path_ok(exe) or shutil.which(exe)):
             self._log(tr("rclone не знайдено. Його треба встановити "
                          "(winget install Rclone.Rclone), покласти rclone.exe поруч зі "
                          "скриптом або вказати шлях кнопкою «…»."))
@@ -2035,7 +2068,7 @@ class App(tk.Tk):
                 lines = ((rf.stdout or "") + (rf.stderr or "")).strip().splitlines()
                 path = lines[-1].strip() if lines else ""
                 if path:
-                    state = tr("на місці") if Path(path).exists() else tr("ВІДСУТНІЙ")
+                    state = tr("на місці") if path_ok(path) else tr("ВІДСУТНІЙ")
                     self._log(tr("rclone читає конфіг: {path}   (файл {state})",
                                  path=path, state=state))
             except Exception:
@@ -2050,15 +2083,27 @@ class App(tk.Tk):
     def _load_local_roots(self):
         self.ltree.delete(*self.ltree.get_children())
         self.lmeta.clear()
-        roots = []
+        roots, odd = [], []
         if os.name == "nt":
             for letter in string.ascii_uppercase:
                 d = f"{letter}:\\"
-                if Path(d).exists():
+                there, err = drive_state(d)
+                if there:
                     roots.append(d)
+                if err:
+                    # диск озвався помилкою, але він, найімовірніше, є:
+                    # лишаємо його в дереві, бо може запрацювати пізніше
+                    # the drive answered with an error yet most likely exists:
+                    # keep it in the tree, it may start working later
+                    odd.append(f"{d} ({err})")
         else:
             roots = ["/", str(Path.home())]
-        roots += [r for r in self.cfg.get("extra_roots", []) if Path(r).exists()]
+        roots += [r for r in self.cfg.get("extra_roots", []) if path_ok(r)]
+
+        if odd:
+            self._log(tr("Диски, що відповіли помилкою: {list}. "
+                         "Зазвичай це кардридер без картки або віртуальний "
+                         "диск, який ще не підмонтувався.", list=", ".join(odd)))
 
         for r in roots:
             iid = self.ltree.insert("", "end", text=r, open=False)
