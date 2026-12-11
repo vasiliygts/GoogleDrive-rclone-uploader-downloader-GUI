@@ -413,6 +413,8 @@ EN = {
     "завдань: {n}": "jobs: {n}",
     "{name}  ·  потоків {n}": "{name}  ·  {n} threads",
     "{name}  ·  два проходи": "{name}  ·  two passes",
+    "⚠  Dry-run — лише перевірка, нічого не копіюється":
+        "⚠  Dry-run — a check only, nothing is copied",
     "тип передачі не вибрано": "no transfer type picked",
     "рахую…": "measuring…",
     "недосяжна": "unreachable",
@@ -1532,11 +1534,13 @@ class Section(ttk.Frame):
         self.caption = ttk.Label(bar, text=title, cursor="hand2",
                                  font=("Segoe UI", 9, "bold"))
         self.summary = ttk.Label(bar, foreground="#777", cursor="hand2")
+        self.warn = ttk.Label(bar, foreground="#c00000", cursor="hand2",
+                              font=("Segoe UI", 9, "bold"))
         self.mark.pack(side="left")
         self.caption.pack(side="left", padx=(6, 0))
         self.summary.pack(side="left", padx=10)
         self.body = ttk.Frame(self)
-        for w in (bar, self.caption, self.summary):
+        for w in (bar, self.caption, self.summary, self.warn):
             w.bind("<Button-1>", self.toggle)
         self.opened = bool(app.cfg.get("sections", {}).get(key, opened))
         self._apply()
@@ -1547,12 +1551,25 @@ class Section(ttk.Frame):
         save_cfg(self.app.cfg)
         self._apply()
 
+    def set_warning(self, text=""):
+        """Червоне попередження поряд із заголовком.
+
+        A red warning beside the heading.
+        """
+        self.warn.configure(text=text)
+        if text and not self.warn.winfo_manager():
+            self.warn.pack(side="left", padx=10)
+        elif not text and self.warn.winfo_manager():
+            self.warn.pack_forget()
+
     def _apply(self):
         self.mark.configure(text="−" if self.opened else "+")
         if self.opened:
             self.body.pack(fill="both", expand=True)
         else:
             self.body.pack_forget()
+        if getattr(self.app, "_ui_ready", False):
+            self.app._sync_summaries()
 
 
 # --------------------------------------------------------------------------- #
@@ -1799,11 +1816,8 @@ class App(tk.Tk):
 
         # --- смужка зміни висоти дерев (тягнути мишею вгору/вниз) ---
         # --- the strip that resizes the trees (drag it up or down) ---
-        grip = tk.Frame(self.sec_trees.body, height=7, bg="#b0b0b0",
-                        cursor="sb_v_double_arrow")
-        grip.pack(fill="x", padx=8, pady=3)
-        grip.bind("<ButtonPress-1>", self._grip_press)
-        grip.bind("<B1-Motion>", self._grip_drag)
+        self._make_grip(self.sec_trees.body, self.tree_area, 160)\
+            .pack(fill="x", padx=8, pady=3)
 
         # --- кнопки напрямку / direction buttons ---
         mid = ttk.Frame(inner, padding=(8, 2))
@@ -1814,10 +1828,14 @@ class App(tk.Tk):
 
         # --- черга / the queue ---
         self.sec_queue = Section(inner, "Черга завдань", "queue", self)
-        qf = ttk.Frame(self.sec_queue.body, padding=4)
+        self.q_area = ttk.Frame(self.sec_queue.body,
+                                height=int(self.cfg.get("queue_h", 122)))
+        self.q_area.pack_propagate(False)
+        qf = ttk.Frame(self.q_area, padding=4)
+        self.q_grip = self._make_grip(self.sec_queue.body, self.q_area, 72)
 
         cols = ("dir", "src", "dst")
-        self.qtree = ttk.Treeview(qf, columns=cols, show="headings", height=4, selectmode="extended")
+        self.qtree = ttk.Treeview(qf, columns=cols, show="headings", selectmode="extended")
         self.qtree.heading("dir", text="")
         self.qtree.heading("src", text="Джерело")
         self.qtree.heading("dst", text="Призначення")
@@ -2017,7 +2035,9 @@ class App(tk.Tk):
         # The scrollable part, in the usual top-to-bottom order. top and
         # self.tree_area with its strip are already packed above.
         panes.pack(fill="both", expand=True)     # усередині / inside self.tree_area
-        qf.pack(fill="x", padx=8, pady=4)
+        self.q_area.pack(fill="x", padx=8, pady=(4, 0))
+        qf.pack(fill="both", expand=True)
+        self.q_grip.pack(fill="x", padx=8, pady=3)
         qb.pack(fill="x")
         mf.pack(fill="x", padx=8, pady=(2, 4))
         of.pack(fill="x")
@@ -2032,9 +2052,10 @@ class App(tk.Tk):
 
         # підсумки згорнутих блоків мають оновлюватись самі
         # the collapsed blocks' summaries have to keep themselves current
-        for v in (self.var_mode, self.var_ow, self.var_tr):
+        for v in (self.var_mode, self.var_ow, self.var_tr, self.var_dry):
             v.trace_add("write", lambda *_: self._sync_summaries())
 
+        self._ui_ready = True
         self._snap_texts()
         self._retranslate()
         # тип передачі з минулого разу: позначку й стан кнопки відновлюємо,
@@ -2607,17 +2628,24 @@ class App(tk.Tk):
         for iid in sel:
             self._refresh_node("r", iid)
 
-    def _grip_press(self, e):
-        self._grip_y0 = e.y_root
-        self._grip_h0 = self.tree_area.winfo_height()
+    def _make_grip(self, parent, area, minimum):
+        """Смужка, якою тягнуть висоту блока.
 
-    def _grip_drag(self, e):
-        """Тягнення смужки під деревами змінює їхню висоту.
-
-        Dragging the strip under the trees changes their height.
+        The strip that drags a block's height.
         """
-        self.tree_area.configure(
-            height=max(160, self._grip_h0 + (e.y_root - self._grip_y0)))
+        grip = tk.Frame(parent, height=7, bg="#b0b0b0",
+                        cursor="sb_v_double_arrow")
+        grip.bind("<ButtonPress-1>", lambda e: self._grip_press(e, area))
+        grip.bind("<B1-Motion>", lambda e: self._grip_drag(e, area, minimum))
+        return grip
+
+    def _grip_press(self, e, area):
+        self._grip_y0 = e.y_root
+        self._grip_h0 = area.winfo_height()
+
+    def _grip_drag(self, e, area, minimum):
+        area.configure(
+            height=max(minimum, self._grip_h0 + (e.y_root - self._grip_y0)))
 
     def _setup_tree_cols(self, tree, which):
         """Назва, обсяг і дата зміни — однаково в обох деревах.
@@ -2724,6 +2752,9 @@ class App(tk.Tk):
         else:
             txt = tr("{name}  ·  потоків {n}", name=tr(name), n=self.var_tr.get())
         self.sec_opts.summary.configure(text=txt)
+        self.sec_opts.set_warning(
+            tr("⚠  Dry-run — лише перевірка, нічого не копіюється")
+            if self.var_dry.get() and not self.sec_opts.opened else "")
 
     def _sync_headings(self, which):
         tree = self.rtree if which == "r" else self.ltree
@@ -3695,6 +3726,7 @@ class App(tk.Tk):
         try:
             self.cfg["geometry"] = self.geometry()
             self.cfg["tree_h"] = self.tree_area.winfo_height()
+            self.cfg["queue_h"] = self.q_area.winfo_height()
             self.cfg["hsash"] = self.hpanes.sashpos(0)
             save_cfg(self.cfg)
         except Exception:

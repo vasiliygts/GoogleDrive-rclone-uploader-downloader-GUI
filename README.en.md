@@ -6,7 +6,10 @@ A visual front end for [rclone](https://rclone.org) and Google Drive: two trees
 side by side, a job queue, live progress, uploads and downloads.
 Python + tkinter, no pip dependencies at all.
 
-![Application window](Screenshot/Screenshot_2.png)
+![Application window](Screenshot/Screenshot_engl3.png)
+
+In the shot the lower blocks are collapsed: each leaves a single line with a
+summary of what is inside, and Dry-run being on announces itself in red.
 
 The interface speaks both languages: pick **Language** in the top bar, the
 choice is remembered.
@@ -283,9 +286,9 @@ with the files**, **Transfer settings**, **Log** — collapses with a click on
 its heading. Collapsed it leaves one line and a grey summary:
 
 ```
-▸ What to do with the files  Copy (never deletes) · Overwrite changed files
-▸ Transfer settings          Mixed · two passes — faster · 12 threads
-▸ Job queue                  jobs: 7
++ What to do with the files  Copy (never deletes) · Overwrite changed files
++ Transfer settings          Mixed · two passes — faster · 12 threads
++ Job queue                  jobs: 7
 ```
 
 The point is not to scroll past the trees and the settings during the
@@ -296,6 +299,23 @@ without scrolling, progress and log included.
 Each block's state is remembered between runs. «What to do with the files»
 starts collapsed: it is changed rarely, and the summary shows what is picked
 anyway.
+
+**Transfer settings** collapsed with Dry-run on carries a red warning beside
+the heading:
+
+```
++ Transfer settings  Mixed · two passes   ⚠  Dry-run — a check only, nothing is copied
+```
+
+Otherwise it is easy to press Start, watch a busy log go by and conclude that
+everything was copied — when nothing was.
+
+### The height of the lists
+
+Under the trees and under the job queue there is a grey strip: drag it up or
+down with the mouse and the block grows or shrinks. The trees do not go below
+160 px, the queue below 72 px (a heading and one row). Both heights are
+remembered between runs.
 
 ### How much is selected
 
@@ -396,8 +416,10 @@ you can edit it by hand for a particular case.
   `✕ Remove from tree` removes that row while the folder stays on disk
   (the other button, `🗑 Delete`, is the one that deletes from disk)
 * `⟳` or **F5** — re-read the selected folder without collapsing the tree
-* the grey strip under the trees is draggable, the whole form scrolls
-* the window size, tree height and splitter position are remembered; if a
+* the grey strips under the trees and under the queue are draggable, the
+  whole form scrolls
+* the window size, the tree and queue heights and the splitter position are
+  remembered; if a
   saved position would end up off screen (after unplugging a second monitor,
   for example) the window comes back to a visible place
 * the log can be copied: Ctrl+C, Ctrl+A, right-click, or the button below
