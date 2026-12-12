@@ -1,6 +1,6 @@
-﻿# Пошук найбільших файлів у сховищі rclone.
+# Пошук найбільших файлів у сховищі rclone.
 #
-#   powershell -ExecutionPolicy Bypass -File find_big.ps1 gdrivepc: 5000M
+#   powershell -ExecutionPolicy Bypass -File find_big.ps1 gdrive: 5000M
 #   powershell -ExecutionPolicy Bypass -File find_big.ps1 gdrive: 500M big.txt
 #
 # Третій аргумент необов'язковий — файл, куди зберегти результат.

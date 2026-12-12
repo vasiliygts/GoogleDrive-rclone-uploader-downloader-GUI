@@ -71,9 +71,12 @@ EN = {
     "Копіювати (нічого не видаляє)": "Copy (never deletes)",
     "Синхронізувати (ДЗЕРКАЛО — видаляє зайве)": "Sync (MIRROR — deletes extras)",
     "Перемістити (видаляє джерело)": "Move (deletes the source)",
-    "Перезаписувати змінені файли": "Overwrite changed files",
-    "Тільки якщо джерело новіше (--update)": "Only if the source is newer (--update)",
-    "Не чіпати існуючі (--ignore-existing)": "Leave existing files alone (--ignore-existing)",
+    "Перезаписувати змінені файли (звіряє розмір і час)":
+        "Overwrite changed files (compares size and time)",
+    "Тільки якщо джерело новіше (--update, не затирає свіже в хмарі)":
+        "Only if the source is newer (--update, keeps newer cloud copies)",
+    "Не чіпати існуючі (--ignore-existing, навіть якщо вони інші)":
+        "Leave existing files alone (--ignore-existing, even if they differ)",
 
     # --- типи передачі / transfer profiles ---
     "Великі файли (100 МБ – 1 ГБ)": "Large files (100 MB – 1 GB)",
@@ -570,9 +573,9 @@ MODES = {
 }
 
 OVERWRITE = {
-    "always": "Перезаписувати змінені файли",
-    "newer": "Тільки якщо джерело новіше (--update)",
-    "never": "Не чіпати існуючі (--ignore-existing)",
+    "always": "Перезаписувати змінені файли (звіряє розмір і час)",
+    "newer": "Тільки якщо джерело новіше (--update, не затирає свіже в хмарі)",
+    "never": "Не чіпати існуючі (--ignore-existing, навіть якщо вони інші)",
 }
 
 # Готові профілі: кожен задає і прапорці, і кількість потоків.
@@ -2045,7 +2048,11 @@ class App(tk.Tk):
 
         # --- лог / the log ---
         self.sec_log = Section(inner, "Журнал", "log", self)
-        lg = ttk.Frame(self.sec_log.body, padding=4)
+        self.log_area = ttk.Frame(self.sec_log.body,
+                                  height=int(self.cfg.get("log_h", 140)))
+        self.log_area.pack_propagate(False)
+        lg = ttk.Frame(self.log_area, padding=4)
+        self.log_grip = self._make_grip(self.sec_log.body, self.log_area, 60)
 
         gwrap = ttk.Frame(lg)
         gwrap.pack(fill="both", expand=True)
@@ -2124,7 +2131,9 @@ class App(tk.Tk):
         qb.pack(fill="x")
         mf.pack(fill="x", padx=8, pady=(2, 4))
         of.pack(fill="x")
-        lg.pack(fill="x", padx=8, pady=(2, 8))
+        self.log_area.pack(fill="x", padx=8, pady=(2, 0))
+        lg.pack(fill="both", expand=True)
+        self.log_grip.pack(fill="x", padx=8, pady=(3, 8))
 
         self.sec_trees.pack(fill="x", padx=8, pady=(4, 0))
         mid.pack(fill="x")
@@ -4047,6 +4056,7 @@ class App(tk.Tk):
             self.cfg["geometry"] = self.geometry()
             self.cfg["tree_h"] = self.tree_area.winfo_height()
             self.cfg["queue_h"] = self.q_area.winfo_height()
+            self.cfg["log_h"] = self.log_area.winfo_height()
             self.cfg["hsash"] = self.hpanes.sashpos(0)
             save_cfg(self.cfg)
         except Exception:

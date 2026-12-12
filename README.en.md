@@ -223,7 +223,7 @@ Step 3 transfers nothing, it only queues. Start begins the transfer.
 
 The «Destination» column shows the resulting path — it is worth checking
 against it. Selecting a folder on the right with the same name as the source
-gives a nested duplicate (`_BOOKS/BOOKS/BOOKS`); select the parent instead.
+gives a nested duplicate (`Archive/Archive/Archive`); select the parent instead.
 
 Leave **Dry-run** on for the first run — it shows what would be done without
 changing anything. Especially before `sync` mode.
@@ -312,10 +312,10 @@ everything was copied — when nothing was.
 
 ### The height of the lists
 
-Under the trees and under the job queue there is a grey strip: drag it up or
-down with the mouse and the block grows or shrinks. The trees do not go below
-160 px, the queue below 72 px (a heading and one row). Both heights are
-remembered between runs.
+Under the trees, under the job queue and under the log there is a grey strip:
+drag it up or down with the mouse and the block grows or shrinks. None goes
+below its floor: the trees 160 px, the queue 72 px (a heading and one row),
+the log 60 px. All three heights are remembered between runs.
 
 ### How much is selected
 
@@ -356,10 +356,10 @@ In the window every row carries a colour:
 The problem rows come first, so there is no hunting for them:
 
 ```
-📁 _Orders       131.0 KB     12         —      —   missing on the right
-📁 Tablet        871.0 MB   3922   869.0 MB   3922   size −2.0 MB
-📁 New fonts      12.5 MB   1006    12.5 MB   1000   files −6
-📁 Asus            5.7 GB   1630     5.7 GB   1630   matches
+📁 Documents     131.0 KB     12         —      —   missing on the right
+📁 Photos        871.0 MB   3922   869.0 MB   3922   size −2.0 MB
+📁 Music          12.5 MB   1006    12.5 MB   1000   files −6
+📁 Archive         5.7 GB   1630     5.7 GB   1630   matches
 ```
 
 The table is monospaced on purpose: **GB**, **MB** and **KB** line up one
@@ -441,7 +441,7 @@ the flag and thread fields are disabled because the passes set them.
 The progress line shows which pass is running:
 
 ```
-[2/4] pass 2 · large ⬆ E:\Photos → gdrive:Backup/Photos
+[2/4] pass 2 · large ⬆ E:\Example → gdrive:Backup/Photos
 ```
 
 The counter is cumulative: two jobs in the queue × two passes = `/4`.
@@ -482,7 +482,7 @@ There are three bars, because one does not describe a mixed queue:
 
 ```
 ████████▏
-File    30.0%  240.0 MB / 800.0 MB  (+1)  ·  Lectures/Testing basics 7.5.mp4
+File    30.0%  240.0 MB / 800.0 MB  (+1)  ·  Archive/Video part 7.5.mp4
 
 ██▍                                ████▎
 Size  queue 7.8%  240 MB / 3.0 GB    Files  queue 16.9%  204 / 1205
@@ -593,13 +593,13 @@ optionally, **a file to save into**.
 From cmd:
 
 ```
-powershell -ExecutionPolicy Bypass -File find_big.ps1 gdrivepc: 5000M
+powershell -ExecutionPolicy Bypass -File find_big.ps1 gdrive: 5000M
 ```
 
 From PowerShell:
 
 ```
-.\find_big.ps1 gdrivepc: 5000M
+.\find_big.ps1 gdrive: 5000M
 ```
 
 Examples:
@@ -607,15 +607,15 @@ Examples:
 ```
 .\find_big.ps1 gdrive: 1G                      # the largest on «My Drive»
 .\find_big.ps1 gdrive: 1G big_files.txt        # the same, written to a file
-.\find_big.ps1 "gdrivepc:Learning (T)" 100M    # within one folder only
-.\find_big.ps1 "E:\__tmp" 500M                 # works locally too
+.\find_big.ps1 "gdrive:Archive/Lectures" 100M  # within one folder only
+.\find_big.ps1 "E:\Example" 500M               # works locally too
 ```
 
 The result:
 
 ```
-    830,2 MB   Exam-20240121_091116-Meeting recording.mp4
-     64,8 MB   Exam-20240121_091116-Meeting recording 1.mp4
+    830,2 MB   Record-20240121_091116-meeting.mp4
+     64,8 MB   Record-20240121_091116-meeting 1.mp4
 
 Files found: 2   total 0,87 GB
 ```
