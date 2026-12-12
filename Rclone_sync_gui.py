@@ -415,6 +415,54 @@ EN = {
     "{name}  ·  два проходи": "{name}  ·  two passes",
     "⚠  Dry-run — лише перевірка, нічого не копіюється":
         "⚠  Dry-run — a check only, nothing is copied",
+
+    "⇄  Порівняти виділене": "⇄  Compare selected",
+    "Порівняння виділеного": "Comparing the selections",
+    "Треба виділити рядки в обох деревах: зліва те, що копіювали, "
+    "справа — те, куди воно мало потрапити.":
+        "Rows have to be selected in both trees: on the left what was "
+        "copied, on the right where it was meant to land.",
+    "Попереднє порівняння ще рахується — зачекайте, поки теки "
+    "будуть виміряні.":
+        "The previous comparison is still being measured — wait for the "
+        "folders to be counted.",
+    "Щоб порівняти, треба спершу порахувати {n} тек. Кожна "
+    "обходиться повністю, одна за одною; на Google Drive це "
+    "може зайняти кілька хвилин.\n\nРахувати?":
+        "Comparing needs {n} folders measured first. Each is walked in "
+        "full, one after another; on Google Drive that can take several "
+        "minutes.\n\nMeasure them?",
+    "Порівняння: рахую обсяг {n} тек, по черзі…":
+        "Comparison: measuring {n} folders, one by one…",
+    "Порівняння: збігається {ok}, різниця {diff}, "
+    "немає з одного боку {miss}":
+        "Comparison: {ok} match, {diff} differ, {miss} missing on one side",
+    "немає зліва": "missing on the left",
+    "немає справа": "missing on the right",
+    "тека ↔ файл": "folder ↔ file",
+    "не виміряно": "not measured",
+    "збігається": "matches",
+    "файлів {d}": "files {d}",
+    "обсяг {d}": "size {d}",
+    "Обсяг зліва": "Size left",
+    "Обсяг справа": "Size right",
+    "Файлів зліва": "Files left",
+    "Файлів справа": "Files right",
+    "Різниця": "Difference",
+    "Порівнюються лише обсяг і кількість файлів — не вміст.":
+        "Only the size and the file count are compared — not the content.",
+    "збігається: {ok}   ·   різниця: {diff}   ·   "
+    "немає з одного боку: {miss}   ·   не виміряно: {unknown}":
+        "match: {ok}   ·   differ: {diff}   ·   "
+        "missing on one side: {miss}   ·   not measured: {unknown}",
+    "зелений — обсяг і кількість збігаються   ·   "
+    "помаранчевий — є різниця   ·   червоний — немає з одного боку":
+        "green — size and count match   ·   "
+        "orange — there is a difference   ·   red — missing on one side",
+    "{n} тек порахувати не вдалося — у них стоїть «не виміряно»":
+        "{n} folders could not be measured — they read «not measured»",
+    "Копіювати список": "Copy the list",
+    "Закрити": "Close",
     "тип передачі не вибрано": "no transfer type picked",
     "рахую…": "measuring…",
     "недосяжна": "unreachable",
@@ -1074,6 +1122,32 @@ def human(n) -> str:
     return f"{n:.1f} {tr('ПБ')}"
 
 
+def human_cols(n) -> str:
+    """Обсяг, у якому число й одиниця стоять кожне у своєму стовпчику.
+
+    A size with the number and the unit each in its own column.
+    """
+    s = human(n)
+    if " " not in s:
+        return f"{s:>6}   "
+    num, unit = s.rsplit(" ", 1)
+    return f"{num:>6} {unit:>2}"
+
+
+def signed(n) -> str:
+    """Різниця з явним знаком: «+3», «−12», «0»."""
+    if not n:
+        return "0"
+    return f"+{n}" if n > 0 else f"−{abs(n)}"
+
+
+def signed_bytes(n) -> str:
+    """Те саме для обсягу: «+1.2 МБ», «−340.0 КБ»."""
+    if not n:
+        return human(0)
+    return ("+" if n > 0 else "−") + human(abs(n))
+
+
 def human_time(sec) -> str:
     if sec is None:
         return "—"
@@ -1632,6 +1706,10 @@ class App(tk.Tk):
         # folders are measured one by one, to stay under Drive's request limit
         self._size_q = queue.Queue()
         self._size_thread = None
+        # на що чекає порівняння / what the comparison is waiting for
+        self._cmp_pending = set()
+        self._cmp_failed = set()
+        self._cmp_pairs = None
         # (колонка, зворотний порядок) окремо для кожного дерева
         # (column, reversed) kept separately for each tree
         self._sort = {"l": ("#0", False), "r": ("#0", False)}
@@ -1661,6 +1739,9 @@ class App(tk.Tk):
         # жирні заголовки: смуга колонок має читатись як шапка таблиці
         # bold headings: the column strip should read as a table header
         style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
+        # таблиця порівняння — моноширинна: цифри й одиниці стають у стовпчики
+        # the comparison table is monospaced: digits and units line up
+        style.configure("Cmp.Treeview", font=("Consolas", 10))
         self._bind_clipboard_by_keycode()
 
         # --- закріплена нижня смуга: прогрес і Старт/Стоп поза прокруткою ---
@@ -1825,6 +1906,8 @@ class App(tk.Tk):
                    command=self._queue_upload).pack(side="left", padx=2)
         ttk.Button(mid, text="⬇  Завантажити виділене  →  у виділену локальну теку",
                    command=self._queue_download).pack(side="left", padx=2)
+        ttk.Button(mid, text="⇄  Порівняти виділене",
+                   command=self._compare_selected).pack(side="left", padx=(16, 2))
 
         # --- черга / the queue ---
         self.sec_queue = Section(inner, "Черга завдань", "queue", self)
@@ -3103,6 +3186,243 @@ class App(tk.Tk):
                 meta["size"] = nbytes
                 meta["files"] = count
         self._update_selection(which)
+
+        key = (which, iid)
+        if key in self._cmp_pending:
+            self._cmp_pending.discard(key)
+            if err:
+                self._cmp_failed.add(key)
+            if not self._cmp_pending and self._cmp_pairs is not None:
+                pairs, self._cmp_pairs = self._cmp_pairs, None
+                self._show_compare(pairs)
+
+    # ------- порівняння виділеного / comparing the selections ------- #
+
+    def _item_name(self, which, iid):
+        m = (self.rmeta if which == "r" else self.lmeta).get(iid, {})
+        p = m.get("path", "")
+        if which == "r":
+            return m.get("name") or p.split("/")[-1] or p
+        return Path(p).name or p
+
+    def _cmp_count(self, m):
+        """Скільки файлів у рядку: у теки — виміряне, у файлу — один.
+
+        How many files a row holds: a measured number for a folder, one for
+        a file.
+        """
+        return m.get("files") if m.get("dir") else 1
+
+    def _pair_items(self, left, right):
+        """Зіставити виділене з обох боків за назвою.
+
+        Рівно по одному рядку з кожного боку зіставляються між собою, хоч
+        би як називались: саме так перевіряють «чи доїхала ось ця тека в
+        оту». Решта — за назвою, спершу точно, потім без огляду на регістр.
+
+        One row on each side is paired with the other whatever the names:
+        that is how «did this folder reach that one» gets checked. The rest
+        go by name, exactly first and ignoring case after that.
+        """
+        if len(left) == 1 and len(right) == 1:
+            return [(left[0], right[0])]
+
+        rest, pairs = list(right), []
+        for liid in left:
+            name = self._item_name("l", liid)
+            match = next((r for r in rest if self._item_name("r", r) == name),
+                         None)
+            if match is None:
+                match = next((r for r in rest
+                              if self._item_name("r", r).lower() == name.lower()),
+                             None)
+            if match is not None:
+                rest.remove(match)
+            pairs.append((liid, match))
+        return pairs + [(None, r) for r in rest]
+
+    def _cmp_verdict(self, lm, rm):
+        if lm is None:
+            return "miss", tr("немає зліва")
+        if rm is None:
+            return "miss", tr("немає справа")
+        if bool(lm.get("dir")) != bool(rm.get("dir")):
+            return "miss", tr("тека ↔ файл")
+        ls, rs = lm.get("size"), rm.get("size")
+        lc, rc = self._cmp_count(lm), self._cmp_count(rm)
+        if ls is None or rs is None or lc is None or rc is None:
+            return "unknown", tr("не виміряно")
+        if ls == rs and lc == rc:
+            return "ok", tr("збігається")
+        parts = []
+        if lc != rc:
+            parts.append(tr("файлів {d}", d=signed(rc - lc)))
+        if ls != rs:
+            parts.append(tr("обсяг {d}", d=signed_bytes(rs - ls)))
+        return "diff", "   ".join(parts)
+
+    def _cmp_cell(self, m, what):
+        if what == "size":
+            s = m.get("size") if m else None
+            return human_cols(s) if s is not None else f"{'—':>6}   "
+        c = self._cmp_count(m) if m else None
+        return "—" if c is None else str(c)
+
+    def _compare_selected(self):
+        """Звірити виділене зліва з виділеним справа за обсягом і кількістю.
+
+        Check the selection on the left against the one on the right by size
+        and file count.
+        """
+        left = [i for i in self.ltree.selection() if i in self.lmeta]
+        right = [i for i in self.rtree.selection() if i in self.rmeta]
+        if not left or not right:
+            messagebox.showinfo(APP_NAME, tr(
+                "Треба виділити рядки в обох деревах: зліва те, що копіювали, "
+                "справа — те, куди воно мало потрапити."))
+            return
+        if self._cmp_pairs is not None:
+            messagebox.showinfo(APP_NAME, tr(
+                "Попереднє порівняння ще рахується — зачекайте, поки теки "
+                "будуть виміряні."))
+            return
+
+        pairs = self._pair_items(left, right)
+        need = []
+        for liid, riid in pairs:
+            for which, iid in (("l", liid), ("r", riid)):
+                if iid is None:
+                    continue
+                m = (self.rmeta if which == "r" else self.lmeta)[iid]
+                if m.get("dir") and m.get("files") is None:
+                    need.append((which, iid))
+
+        if not need:
+            self._show_compare(pairs)
+            return
+
+        if len(need) > 20 and not messagebox.askyesno(APP_NAME, tr(
+                "Щоб порівняти, треба спершу порахувати {n} тек. Кожна "
+                "обходиться повністю, одна за одною; на Google Drive це "
+                "може зайняти кілька хвилин.\n\nРахувати?", n=len(need))):
+            return
+
+        self._cmp_pending = set(need)
+        self._cmp_failed = set()
+        self._cmp_pairs = pairs
+        for which, iid in need:
+            if which == "r":
+                if "\\" in self.rmeta[iid]["path"]:
+                    self._set_size_cell(which, iid, tr("недосяжна"))
+                    self._cmp_pending.discard((which, iid))
+                    self._cmp_failed.add((which, iid))
+                    continue
+                target = self._remote_prefix() + self.rmeta[iid]["path"]
+            else:
+                target = self.lmeta[iid]["path"]
+            self._set_size_cell(which, iid, tr("рахую…"))
+            self._size_q.put((which, iid, target))
+
+        if not self._cmp_pending:
+            self._cmp_pairs = None
+            self._show_compare(pairs)
+            return
+        self._log(tr("Порівняння: рахую обсяг {n} тек, по черзі…",
+                     n=len(self._cmp_pending)))
+        self._run_size_queue()
+
+    def _show_compare(self, pairs):
+        rows = []
+        for liid, riid in pairs:
+            lm = self.lmeta.get(liid) if liid else None
+            rm = self.rmeta.get(riid) if riid else None
+            tag, note = self._cmp_verdict(lm, rm)
+            name = self._item_name("l", liid) if liid else self._item_name("r", riid)
+            isdir = (lm or rm or {}).get("dir")
+            rows.append((tag, name, isdir, lm, rm, note))
+
+        order = {"miss": 0, "diff": 1, "unknown": 2, "ok": 3}
+        rows.sort(key=lambda r: (order[r[0]], r[1].lower()))
+
+        win = tk.Toplevel(self)
+        win.title(tr("Порівняння виділеного"))
+        win.geometry("1040x560")
+        win.transient(self)
+        win.bind("<Escape>", lambda e: win.destroy())
+
+        head = ttk.Frame(win, padding=(10, 8, 10, 4))
+        head.pack(fill="x")
+        ttk.Label(head, text=tr(
+            "Порівнюються лише обсяг і кількість файлів — не вміст."),
+            foreground="#555").pack(anchor="w")
+
+        wrap = ttk.Frame(win, padding=(10, 0))
+        wrap.pack(fill="both", expand=True)
+        cols = ("lsize", "lfiles", "rsize", "rfiles", "verdict")
+        t = ttk.Treeview(wrap, columns=cols, show="tree headings",
+                         selectmode="extended", style="Cmp.Treeview")
+        # третій підпис — для буфера обміну: там «Файлів» двічі поспіль
+        # нічого не пояснює, бо немає сусідньої колонки з боком
+        # the third label is for the clipboard: «Файлів» twice in a row
+        # explains nothing there, with no neighbouring column to tell sides
+        spec = (("#0", "Назва", "Назва", 330, "w"),
+                ("lsize", "Обсяг зліва", "Обсяг зліва", 110, "e"),
+                ("lfiles", "Файлів", "Файлів зліва", 80, "e"),
+                ("rsize", "Обсяг справа", "Обсяг справа", 110, "e"),
+                ("rfiles", "Файлів", "Файлів справа", 80, "e"),
+                ("verdict", "Різниця", "Різниця", 280, "w"))
+        for c, title, _clip, w, anchor in spec:
+            t.heading(c, text=tr(title))
+            t.column(c, width=w, anchor=anchor)
+
+        t.tag_configure("ok", background="#e3f3e3", foreground="#14571b")
+        t.tag_configure("diff", background="#fdf0da", foreground="#8a4b00")
+        t.tag_configure("miss", background="#fbe2e2", foreground="#8c1111")
+        t.tag_configure("unknown", background="#eeeeee", foreground="#555555")
+
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=t.yview)
+        t.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        t.pack(fill="both", expand=True)
+
+        tally = {"ok": 0, "diff": 0, "miss": 0, "unknown": 0}
+        text_rows = ["\t".join(tr(clip) for _c, _t, clip, _w, _a in spec)]
+        for tag, name, isdir, lm, rm, note in rows:
+            tally[tag] += 1
+            vals = (self._cmp_cell(lm, "size"), self._cmp_cell(lm, "files"),
+                    self._cmp_cell(rm, "size"), self._cmp_cell(rm, "files"),
+                    note)
+            t.insert("", "end", text=("📁 " if isdir else "📄 ") + name,
+                     values=vals, tags=(tag,))
+            text_rows.append("\t".join(" ".join(v.split())
+                                       for v in (name,) + vals))
+
+        foot = ttk.Frame(win, padding=(10, 6, 10, 10))
+        foot.pack(fill="x")
+        ttk.Label(foot, text=tr(
+            "збігається: {ok}   ·   різниця: {diff}   ·   "
+            "немає з одного боку: {miss}   ·   не виміряно: {unknown}",
+            **tally), font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        ttk.Label(foot, text=tr(
+            "зелений — обсяг і кількість збігаються   ·   "
+            "помаранчевий — є різниця   ·   червоний — немає з одного боку"),
+            foreground="#555").pack(anchor="w", pady=(2, 0))
+        if self._cmp_failed:
+            ttk.Label(foot, text=tr(
+                "{n} тек порахувати не вдалося — у них стоїть «не виміряно»",
+                n=len(self._cmp_failed)), foreground="#8c1111")\
+                .pack(anchor="w", pady=(2, 0))
+
+        btns = ttk.Frame(foot)
+        btns.pack(anchor="w", pady=(8, 0))
+        ttk.Button(btns, text=tr("Копіювати список"),
+                   command=lambda: self._to_clipboard("\n".join(text_rows)))\
+            .pack(side="left")
+        ttk.Button(btns, text=tr("Закрити"), command=win.destroy)\
+            .pack(side="left", padx=6)
+
+        self._log(tr("Порівняння: збігається {ok}, різниця {diff}, "
+                     "немає з одного боку {miss}", **tally))
 
     # ---------------- черга / the queue ---------------- #
 

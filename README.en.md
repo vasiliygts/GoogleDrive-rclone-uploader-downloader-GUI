@@ -330,6 +330,55 @@ Google Drive does not report a folder's size while browsing, it has to be
 walked recursively. The **Σ Folder size** button does that for the selected
 folders, after which they count towards the total.
 
+### Comparing: did it all arrive
+
+After a large upload one question remains that the log answers poorly: is
+everything there. The **⇄ Compare selected** button between the trees checks
+the selection on the left against the one on the right.
+
+The order is this: expand the folder on both sides, select in the left tree
+the subfolders that were copied, in the right one what ended up there, and
+press the button. Rows are paired **by name**; when exactly one row is
+selected on each side, those two are compared whatever they are called.
+
+Folders not measured yet are measured by the program itself, one after
+another, the same way the «Σ Folder size» button does it. On Google Drive
+that is the longest part.
+
+In the window every row carries a colour:
+
+| Colour | What it means |
+|---|---|
+| green | the size and the file count match |
+| orange | there is a difference — the last column says how much |
+| red | the row is missing on one side, or a folder faces a file |
+
+The problem rows come first, so there is no hunting for them:
+
+```
+📁 _Orders       131.0 KB     12         —      —   missing on the right
+📁 Tablet        871.0 MB   3922   869.0 MB   3922   size −2.0 MB
+📁 New fonts      12.5 MB   1006    12.5 MB   1000   files −6
+📁 Asus            5.7 GB   1630     5.7 GB   1630   matches
+```
+
+The table is monospaced on purpose: **GB**, **MB** and **KB** line up one
+under another in a column of their own, and the magnitude shows without
+reading the digits. Colouring the units themselves is not possible in `ttk` —
+there the colour belongs to a whole row, and here the row already carries the
+verdict.
+
+The **Copy the list** button puts the whole table on the clipboard, column
+headers included — it pastes straight into a spreadsheet. The two «Files»
+columns are labelled «Files left» and «Files right» there, since nothing
+neighbouring tells which is which once pasted.
+
+What this comparison does **not** do: it does not check the contents of the
+files. Matching size and count mean that in all likelihood everything is
+there, but they do not prove every byte is the same — `rclone check` is for
+that. One special case is Google's own documents (Docs, Sheets): they have no
+ordinary size, so a folder holding them will never add up.
+
 ### Deleting
 
 The **🗑 Delete** button on both panes removes what is selected — with a
