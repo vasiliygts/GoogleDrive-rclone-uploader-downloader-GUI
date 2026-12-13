@@ -40,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -466,6 +467,18 @@ EN = {
         "{n} folders could not be measured — they read «not measured»",
     "Копіювати список": "Copy the list",
     "Закрити": "Close",
+
+    "У буфері: {n} — {op}": "In the buffer: {n} — {op}",
+    "копіювати": "copy",
+    "перемістити": "move",
+    "Буфер порожній. Спершу Ctrl+C або Ctrl+X на тому боці, "
+    "звідки брати.":
+        "The buffer is empty. Press Ctrl+C or Ctrl+X first, on the side to "
+        "take from.",
+    "Вставити можна лише на протилежну панель: ця програма передає "
+    "між диском і хмарою, а не всередині одного боку.":
+        "Pasting works only into the opposite pane: this program transfers "
+        "between the disk and the cloud, not within one side.",
     "тип передачі не вибрано": "no transfer type picked",
     "рахую…": "measuring…",
     "недосяжна": "unreachable",
@@ -549,6 +562,66 @@ EN = {
     "{n} збігаються за назвою та розміром": "{n} match by name and size",
     "нема файлів {bound}": "no files {bound}",
     "порожня тека": "empty folder",
+
+    # --- лінк і доступ у хмарі / cloud link and access ---
+    "🔗 Копіювати лінк": "🔗 Copy link",
+    "🔒 Перевірити доступ": "🔒 Check access",
+    "⬇ Завантажити (F5)": "⬇ Download (F5)",
+    "Треба виділити справа теку або файл.":
+        "Select a folder or a file on the right.",
+    "Google Drive не дав ID для цього рядка. Перечитай гілку (Ctrl+R) "
+    "і спробуй ще раз.":
+        "Google Drive gave no ID for this row. Re-read the branch (Ctrl+R) "
+        "and try again.",
+    "Лінк у буфері: {n}": "{n} link(s) on the clipboard",
+    "[!] Без ID лишилось {n} — перечитай гілку (Ctrl+R).":
+        "[!] {n} left without an ID — re-read the branch (Ctrl+R).",
+    "Перевіряю доступ: {n}": "Checking access: {n}",
+    "Доступ у Google Drive": "Access in Google Drive",
+    "Доступ за лінком": "Access by link",
+    "Кому відкрито": "Open to",
+    "Відкрито за лінком · {role}": "Open by link · {role}",
+    "Відкрито для домену": "Open to the domain",
+    "Закрито за лінком · поділено з {n}": "Closed by link · shared with {n}",
+    "Закрито · лише власник": "Closed · owner only",
+    "будь-хто з лінком": "anyone with the link",
+    "не знайдено в хмарі": "not found in the cloud",
+    "дозволи не прийшли": "no permissions returned",
+    "дозволи не прочитались": "permissions could not be read",
+    " … і ще {n}": " … and {n} more",
+    "Відкрито за лінком: {n} з {total}": "Open by link: {n} of {total}",
+    "Копіювати лінки": "Copy links",
+    "🌐 Відкрити доступ за лінком": "🌐 Open access by link",
+    "🔑 Закрити доступ за лінком": "🔑 Close access by link",
+    "Відкрити доступ за лінком?\n\n{names}\n\n"
+    "Переглядати зможе будь-хто, хто має посилання — "
+    "без входу в акаунт і без запрошення. Права на зміну не даються.":
+        "Open access by link?\n\n{names}\n\n"
+        "Anyone holding the link will be able to view it — with no account and "
+        "no invitation. No rights to change anything are granted.",
+    "Закрити доступ за лінком?\n\n{names}\n\n"
+    "Видані посилання перестануть працювати. Доступ, "
+    "наданий конкретним людям, лишається.":
+        "Close access by link?\n\n{names}\n\n"
+        "Links already handed out will stop working. Access granted to "
+        "specific people stays.",
+    "Міняю доступ: {n}": "Changing access: {n}",
+    "   ✓ {name} — {what}": "   ✓ {name} — {what}",
+    "   ✗ {name} — {err}": "   ✗ {name} — {err}",
+    "доступ за лінком закрито": "link access closed",
+    "Відкрито за лінком: {n}": "Opened by link: {n}",
+    "Закрито доступ за лінком: {n}": "Link access closed: {n}",
+    "\n\nЛінки в буфері обміну.": "\n\nThe links are on the clipboard.",
+    "\n\nНе вдалося: {n} — подробиці в журналі.":
+        "\n\nFailed: {n} — details in the log.",
+    "+ у чергу: {arrow} {src}  →  {dst}": "+ queued: {arrow} {src}  →  {dst}",
+    "[ЗБІЙ] {err}": "[FAILURE] {err}",
+    "власник": "owner",
+    "організатор": "organizer",
+    "розпорядник файлів": "file organizer",
+    "редактор": "writer",
+    "коментатор": "commenter",
+    "читач": "reader",
 }
 
 
@@ -576,6 +649,15 @@ OVERWRITE = {
     "always": "Перезаписувати змінені файли (звіряє розмір і час)",
     "newer": "Тільки якщо джерело новіше (--update, не затирає свіже в хмарі)",
     "never": "Не чіпати існуючі (--ignore-existing, навіть якщо вони інші)",
+}
+
+DRIVE_ROLES = {
+    "owner": "власник",
+    "organizer": "організатор",
+    "fileOrganizer": "розпорядник файлів",
+    "writer": "редактор",
+    "commenter": "коментатор",
+    "reader": "читач",
 }
 
 # Готові профілі: кожен задає і прапорці, і кількість потоків.
@@ -1207,6 +1289,9 @@ class Job:
     # лише для файлів; потрібен, щоб відсіяти їх за розміром
     # files only; needed to filter them out by size
     size: int = None
+    # власний режим завдання; None — брати той, що обрано у формі
+    # the job's own mode; None means the one picked in the form
+    mode: str = None
 
     def dst_full(self, mode: str) -> str:
         """rclone copy DIR DST кладе ВМІСТ теки в DST, тому дописуємо ім'я теки.
@@ -1339,7 +1424,7 @@ class RcloneWorker(threading.Thread):
         return skip_by_size(job, flags)
 
     def build_cmd(self, job: Job, flags: str, transfers: int):
-        mode = self.mode
+        mode = job.mode or self.mode
         # sync для одиничного файлу небезпечний/некоректний -> зводимо до copy
         # sync on a single file is unsafe/incorrect -> downgrade it to copy
         if mode == "sync" and not job.is_dir:
@@ -1727,7 +1812,22 @@ class App(tk.Tk):
         # позиції роздільників — коли вікно вже промальоване
         # splitter positions, once the window has actually been drawn
         self._sash_id = self.after(250, self._restore_sash)
-        self.bind("<F5>", self._refresh_focused)
+        # F5 віддано під копіювання, як у Total Commander; оновлення — Ctrl+R
+        # F5 goes to copying, as in Total Commander; refreshing is Ctrl+R
+        for seq in ("<Control-r>", "<Control-R>"):
+            self.bind(seq, self._refresh_focused)
+        # клавіші висять на вікні, а не на дереві: інакше вони мовчать, щойно
+        # фокус перейшов на кнопку чи прапорець
+        # the keys live on the window, not on the tree: otherwise they go silent
+        # as soon as focus moves to a button or a checkbox
+        for seq in ("<F5>", "<F6>"):
+            self.bind(seq, self._tc_hotkey)
+        self.bind("<Control-KeyPress>", self._tc_clipboard)
+        # під pythonw консолі немає, тож tkinter мовчки ковтає будь-яку
+        # помилку в обробнику — і натискання виглядає як «нічого не сталося»
+        # under pythonw there is no console, so tkinter swallows any error in a
+        # callback — and a keystroke looks like «nothing happened»
+        self.report_callback_exception = self._on_callback_error
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ---------------- UI ---------------- #
@@ -1855,6 +1955,9 @@ class App(tk.Tk):
         self.ltree.bind("<<TreeviewClose>>",
                         lambda e: self.after_idle(self._restripe, self.ltree))
         self.ltree.bind("<<TreeviewSelect>>", lambda e: self._update_selection("l"))
+        self._tc_clip = None
+        self._tc_side = "l"
+        self._tc_bind("l", self.ltree)
         self.ltree.bind("<space>", lambda e: self._size_selected("l"))
         self.ltree.bind("<Shift-Alt-Return>", lambda e: self._size_children("l"))
 
@@ -1892,8 +1995,27 @@ class App(tk.Tk):
         self.rtree.bind("<<TreeviewClose>>",
                         lambda e: self.after_idle(self._restripe, self.rtree))
         self.rtree.bind("<<TreeviewSelect>>", lambda e: self._update_selection("r"))
+        self._tc_bind("r", self.rtree)
         self.rtree.bind("<space>", lambda e: self._size_selected("r"))
         self.rtree.bind("<Shift-Alt-Return>", lambda e: self._size_children("r"))
+
+        self.rmenu = tk.Menu(self, tearoff=0)
+        self.rmenu.add_command(label="🔗 Копіювати лінк",
+                               command=self._copy_remote_link)
+        self.rmenu.add_command(label="🔒 Перевірити доступ",
+                               command=self._check_remote_access)
+        self.rmenu.add_command(label="🌐 Відкрити доступ за лінком",
+                               command=lambda: self._share_remote(True))
+        self.rmenu.add_command(label="🔑 Закрити доступ за лінком",
+                               command=lambda: self._share_remote(False))
+        self.rmenu.add_separator()
+        self.rmenu.add_command(label="Σ Розмір теки", command=self._calc_remote_size)
+        self.rmenu.add_command(label="⬇ Завантажити (F5)",
+                               command=self._queue_download)
+        self.rmenu.add_separator()
+        self.rmenu.add_command(label="＋ Нова тека", command=self._mkdir_remote)
+        self.rmenu.add_command(label="🗑 Видалити", command=self._delete_remote)
+        self.rtree.bind("<Button-3>", self._rmenu_popup)
 
         self.lbl_rsel = ttk.Label(rf, text="Виділено: —", foreground="#555", anchor="w")
         self.lbl_rsel.pack(fill="x", pady=(3, 0))
@@ -2148,6 +2270,7 @@ class App(tk.Tk):
             v.trace_add("write", lambda *_: self._sync_summaries())
 
         self._ui_ready = True
+        self._tc_mark(self._tc_side)
         self._snap_texts()
         self._retranslate()
         # тип передачі з минулого разу: позначку й стан кнопки відновлюємо,
@@ -2218,6 +2341,12 @@ class App(tk.Tk):
         for i, src in enumerate(("Копіювати виділене", "Виділити все")):
             self.log_menu.entryconfigure(i, label=tr(src))
         self.log_menu.entryconfigure(3, label=tr("Копіювати весь журнал"))
+        for i, src in ((0, "🔗 Копіювати лінк"), (1, "🔒 Перевірити доступ"),
+                       (2, "🌐 Відкрити доступ за лінком"),
+                       (3, "🔑 Закрити доступ за лінком"),
+                       (5, "Σ Розмір теки"), (6, "⬇ Завантажити (F5)"),
+                       (8, "＋ Нова тека"), (9, "🗑 Видалити")):
+            self.rmenu.entryconfigure(i, label=tr(src))
 
         self._sync_headings("l")
         self._sync_headings("r")
@@ -2645,10 +2774,276 @@ class App(tk.Tk):
             full = f"{base}/{name}" if base else name
             self.rmeta[child] = {"path": full, "dir": isdir, "loaded": not isdir,
                                  "name": name, "size": size,
-                                 "mtime": as_ts(it.get("ModTime"))}
+                                 "mtime": as_ts(it.get("ModTime")),
+                                 "id": it.get("ID")}
             if isdir:
                 self.rtree.insert(child, "end", text="…")
         self._restripe(self.rtree)
+
+    # ------- лінк і доступ у хмарі / cloud link and access ------- #
+
+    # порядок пунктів меню: що вмикати лише на вибраному рядку
+    # menu item order: which entries need a selected row
+    RMENU_NEEDS_SEL = (0, 1, 2, 3, 6, 9)
+
+    def _rmenu_popup(self, e):
+        """Правою кнопкою: клік поза виділеним сам виділяє рядок під курсором.
+
+        Right click: a click outside the selection selects the row under it.
+        """
+        iid = self.rtree.identify_row(e.y)
+        if iid and iid not in self.rtree.selection():
+            self.rtree.selection_set(iid)
+            self.rtree.focus(iid)
+        self.rtree.focus_set()
+        named = [i for i in self.rtree.selection()
+                 if (self.rmeta.get(i) or {}).get("path")]
+        for i in self.RMENU_NEEDS_SEL:
+            self.rmenu.entryconfigure(i, state="normal" if named else "disabled")
+        try:
+            self.rmenu.tk_popup(e.x_root, e.y_root)
+        finally:
+            self.rmenu.grab_release()
+
+    def _rsel_named(self):
+        """Виділене справа, окрім кореня: у нього немає ані шляху, ані ID.
+
+        The selection on the right minus the root, which has no path and no ID.
+        """
+        sel = [self.rmeta[i] for i in self.rtree.selection() if i in self.rmeta]
+        sel = [m for m in sel if m.get("path")]
+        if not sel:
+            messagebox.showinfo(APP_NAME, tr("Треба виділити справа теку або файл."))
+        return sel
+
+    @staticmethod
+    def _drive_link(meta) -> str:
+        fid = meta.get("id")
+        if not fid:
+            return ""
+        return "https://drive.google.com/drive/folders/" + fid if meta.get("dir") \
+            else f"https://drive.google.com/file/d/{fid}/view"
+
+    def _copy_remote_link(self):
+        """Лінк збирається з ID, який прийшов разом зі списком — без запитів.
+
+        The link is built from the ID that came with the listing — no requests.
+        """
+        sel = self._rsel_named()
+        if not sel:
+            return
+        links = [(m, self._drive_link(m)) for m in sel]
+        stale = [m for m, url in links if not url]
+        links = [(m, url) for m, url in links if url]
+        if not links:
+            messagebox.showinfo(APP_NAME, tr(
+                "Google Drive не дав ID для цього рядка. Перечитай гілку (Ctrl+R) "
+                "і спробуй ще раз."))
+            return
+        self._to_clipboard("\n".join(
+            url if len(links) == 1 else f"{m['name']}\t{url}" for m, url in links))
+        self._log(tr("Лінк у буфері: {n}", n=len(links)))
+        if stale:
+            self._log(tr("[!] Без ID лишилось {n} — перечитай гілку (Ctrl+R).",
+                         n=len(stale)))
+
+    def _lsjson_perms(self, rpath: str, prefix: str):
+        cmd = [self.rclone, "lsjson", "-M",
+               "--drive-metadata-permissions", "read", prefix + rpath]
+        r = run_capture(cmd, timeout=180)
+        if r.returncode != 0:
+            raise RuntimeError(rclone_error(r.stderr))
+        return json.loads(r.stdout or "[]")
+
+    def _check_remote_access(self):
+        sel = self._rsel_named()
+        if not sel:
+            return
+        prefix = self._remote_prefix()
+        # один запит на батьківську теку: дозволи приходять разом зі списком,
+        # тож сусідні рядки обходяться однією відповіддю
+        # one request per parent folder: permissions arrive with the listing, so
+        # neighbouring rows are covered by a single response
+        groups = {}
+        for m in sel:
+            parent = m["path"].rsplit("/", 1)[0] if "/" in m["path"] else ""
+            groups.setdefault(parent, []).append(m)
+        self._log(tr("Перевіряю доступ: {n}", n=len(sel)))
+
+        def work():
+            rows, err = [], None
+            try:
+                for parent, metas in groups.items():
+                    got = {d.get("Name"): d
+                           for d in self._lsjson_perms(parent, prefix)}
+                    rows += [(m, got.get(m["name"])) for m in metas]
+            except Exception as e:
+                err = str(e)
+            self.q.put(("access", (rows, err)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @staticmethod
+    def _access_verdict(entry):
+        """Вердикт за дозволами Drive: tag, що саме відкрито, і кому.
+
+        A verdict from the Drive permissions: tag, what is open, and to whom.
+        """
+        if entry is None:
+            return "unknown", tr("не знайдено в хмарі"), ""
+        raw = (entry.get("Metadata") or {}).get("permissions")
+        if not raw:
+            return "unknown", tr("дозволи не прийшли"), ""
+        try:
+            perms = json.loads(raw)
+        except ValueError:
+            return "unknown", tr("дозволи не прочитались"), ""
+        anyone = [p for p in perms if p.get("type") == "anyone"]
+        domain = [p for p in perms if p.get("type") == "domain"]
+        people = [p for p in perms if p.get("type") in ("user", "group")
+                  and p.get("role") != "owner"]
+        if anyone:
+            role = anyone[0].get("role") or ""
+            return "open", tr("Відкрито за лінком · {role}",
+                              role=tr(DRIVE_ROLES.get(role, role))), \
+                tr("будь-хто з лінком")
+        if domain:
+            return "domain", tr("Відкрито для домену"), domain[0].get("domain") or ""
+        if people:
+            who = ", ".join(p.get("emailAddress") or p.get("displayName") or "?"
+                            for p in people[:3])
+            if len(people) > 3:
+                who += tr(" … і ще {n}", n=len(people) - 3)
+            return "shared", tr("Закрито за лінком · поділено з {n}",
+                                n=len(people)), who
+        return "closed", tr("Закрито · лише власник"), ""
+
+    def _share_remote(self, opening: bool):
+        """Відкрити або закрити доступ за лінком через `rclone link`.
+
+        Open or close link access with `rclone link`.
+        """
+        sel = self._rsel_named()
+        if not sel:
+            return
+        names = "\n".join("  • " + m["name"] for m in sel[:8])
+        if len(sel) > 8:
+            names += tr("\n  … і ще {n}", n=len(sel) - 8)
+        if opening:
+            ask = tr("Відкрити доступ за лінком?\n\n{names}\n\n"
+                     "Переглядати зможе будь-хто, хто має посилання — "
+                     "без входу в акаунт і без запрошення. Права на зміну "
+                     "не даються.", names=names)
+        else:
+            ask = tr("Закрити доступ за лінком?\n\n{names}\n\n"
+                     "Видані посилання перестануть працювати. Доступ, "
+                     "наданий конкретним людям, лишається.", names=names)
+        if not messagebox.askyesno(APP_NAME, ask, icon="warning"):
+            return
+
+        prefix = self._remote_prefix()
+        paths = [(m["name"], prefix + m["path"]) for m in sel]
+
+        def work():
+            done, fails = [], []
+            for name, full in paths:
+                cmd = [self.rclone, "link"]
+                if not opening:
+                    cmd.append("--unlink")
+                cmd.append(full)
+                try:
+                    r = run_capture(cmd, timeout=120)
+                except Exception as e:
+                    fails.append((name, str(e)))
+                    continue
+                if r.returncode != 0:
+                    fails.append((name, rclone_error(r.stderr)))
+                else:
+                    # лінк — останній непорожній рядок виводу
+                    # the link is the last non-empty line of the output
+                    tail = [ln.strip() for ln in (r.stdout or "").splitlines()
+                            if ln.strip()]
+                    done.append((name, tail[-1] if tail else ""))
+            self.q.put(("shared", (opening, done, fails)))
+
+        self._log(tr("Міняю доступ: {n}", n=len(sel)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_share(self, opening, done, fails):
+        for name, link in done:
+            self._log(tr("   ✓ {name} — {what}", name=name,
+                         what=link if opening else tr("доступ за лінком закрито")))
+        for name, err in fails:
+            self._log(tr("   ✗ {name} — {err}", name=name, err=err))
+        if opening and done:
+            self._to_clipboard("\n".join(
+                link if len(done) == 1 else f"{name}\t{link}"
+                for name, link in done if link))
+        msg = tr("Відкрито за лінком: {n}", n=len(done)) if opening \
+            else tr("Закрито доступ за лінком: {n}", n=len(done))
+        if opening and done:
+            msg += tr("\n\nЛінки в буфері обміну.")
+        if fails:
+            msg += tr("\n\nНе вдалося: {n} — подробиці в журналі.", n=len(fails))
+        messagebox.showinfo(APP_NAME, msg)
+
+    def _show_access(self, rows, err):
+        if err:
+            messagebox.showerror(APP_NAME, tr("lsjson: {err}", err=err))
+            return
+        win = tk.Toplevel(self)
+        win.title(tr("Доступ у Google Drive"))
+        win.geometry("900x420")
+        win.transient(self)
+
+        spec = (("#0", "Назва", 330, "w"),
+                ("access", "Доступ за лінком", 260, "w"),
+                ("who", "Кому відкрито", 270, "w"))
+        box = ttk.Frame(win, padding=8)
+        box.pack(fill="both", expand=True)
+        tree = ttk.Treeview(box, show="tree headings",
+                            columns=[c for c, *_ in spec if c != "#0"])
+        for col, title, width, anchor in spec:
+            tree.heading(col, text=tr(title))
+            tree.column(col, width=width, anchor=anchor,
+                        stretch=(col == "#0"))
+        sb = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=sb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        for tag, bg, fg in (("open", "#fdf0da", "#8a4b00"),
+                            ("domain", "#fdf0da", "#8a4b00"),
+                            ("shared", "#eaf0f8", "#0a4d8c"),
+                            ("closed", "#e3f3e3", "#14571b"),
+                            ("unknown", "#eeeeee", "#555555")):
+            tree.tag_configure(tag, background=bg, foreground=fg)
+
+        # відкрите за лінком — нагору: саме це людина й шукає
+        # link-open rows first: that is what a person is looking for
+        order = {"open": 0, "domain": 1, "shared": 2, "unknown": 3, "closed": 4}
+        done = [(m, *self._access_verdict(e)) for m, e in rows]
+        done.sort(key=lambda r: (order.get(r[1], 9), r[0]["name"].lower()))
+        text_rows = ["\t".join(tr(t) for _c, t, *_ in spec)]
+        for m, tag, what, who in done:
+            tree.insert("", "end", text=("📁 " if m.get("dir") else "📄 ") + m["name"],
+                        values=(what, who), tags=(tag,))
+            text_rows.append("\t".join((m["name"], what, who)))
+
+        bar = ttk.Frame(win, padding=(8, 0, 8, 8))
+        bar.pack(fill="x")
+        n_open = sum(1 for _m, tag, *_ in done if tag in ("open", "domain"))
+        ttk.Label(bar, foreground="#8a4b00" if n_open else "#14571b",
+                  text=tr("Відкрито за лінком: {n} з {total}",
+                          n=n_open, total=len(done))).pack(side="left")
+        ttk.Button(bar, text=tr("Копіювати список"),
+                   command=lambda: self._to_clipboard(
+                       "\n".join(text_rows))).pack(side="right")
+        ttk.Button(bar, text=tr("Копіювати лінки"),
+                   command=lambda: self._to_clipboard("\n".join(
+                       f"{m['name']}\t{self._drive_link(m)}"
+                       for m, *_ in done if self._drive_link(m)))
+                   ).pack(side="right", padx=6)
+        ttk.Button(bar, text=tr("Закрити"), command=win.destroy).pack(side="right")
 
     def _mkdir_remote(self):
         sel = self.rtree.selection()
@@ -2673,14 +3068,104 @@ class App(tk.Tk):
     # ---------------- оновлення дерев / refreshing the trees ---------------- #
 
     def _refresh_focused(self, _evt=None):
-        """F5 — оновити те дерево, у якому зараз курсор.
+        """Ctrl+R — оновити те дерево, у якому зараз курсор.
 
-        F5 refreshes whichever tree currently holds the cursor.
+        Ctrl+R refreshes whichever tree currently holds the cursor.
         """
         if self.focus_get() is self.rtree:
             self._refresh_remote_node()
         else:
             self._refresh_local_node()
+
+    # ------- клавіші Total Commander / Total Commander keys ------- #
+
+    def _tc_bind(self, which, tree):
+        # активна панель запам'ятовується: клавіші працюють і тоді, коли фокус
+        # пішов на кнопку чи смугу прокрутки
+        # the active pane is remembered: the keys work even when focus has moved
+        # on to a button or a scrollbar
+        for seq in ("<FocusIn>", "<Button-1>", "<Button-3>", "<<TreeviewSelect>>"):
+            tree.bind(seq, lambda e, w=which: self._tc_mark(w), add="+")
+        tree.bind("<Tab>", lambda e: self._tc_switch())
+
+    def _tc_mark(self, which):
+        self._tc_side = which
+        if not getattr(self, "_ui_ready", False):
+            return
+        for side, lbl in (("l", self.lbl_lsel), ("r", self.lbl_rsel)):
+            lbl.configure(foreground="#0a4d8c" if side == which else "#555")
+
+    def _typing(self) -> bool:
+        """Чи сидить фокус у полі введення — там клавіші мають свій сенс.
+
+        Whether focus sits in a text field, where the keys mean their own thing.
+        """
+        try:
+            return self.focus_get().winfo_class() in (
+                "Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox")
+        except Exception:
+            return False
+
+    def _tc_hotkey(self, e):
+        if self._typing():
+            return None
+        return self._tc_send(self._tc_side, "move" if e.keysym == "F6" else None)
+
+    def _tc_switch(self):
+        self._tc_mark("r" if self._tc_side == "l" else "l")
+        (self.rtree if self._tc_side == "r" else self.ltree).focus_set()
+        return "break"
+
+    def _tc_send(self, which, mode, srcs=None):
+        """F5/F6: передати виділене в теку, виділену на іншій панелі.
+
+        F5/F6: send the selection to the folder selected on the other pane.
+        """
+        if which == "l":
+            self._queue_upload(mode=mode, srcs=srcs)
+        else:
+            self._queue_download(mode=mode, srcs=srcs)
+        return "break"
+
+    def _tc_clipboard(self, e):
+        # Ctrl+X/C/V за кодом клавіші: на кириличній розкладці keysym інший
+        # Ctrl+X/C/V by key code: on a Cyrillic layout the keysym differs
+        op = {88: "move", 67: "copy", 86: "paste"}.get(e.keycode)
+        if not op or not (e.state & 0x0004) or self._typing():
+            return None
+        which = self._tc_side
+        if op == "paste":
+            return self._tc_paste(which)
+
+        metas = self.rmeta if which == "r" else self.lmeta
+        tree = self.rtree if which == "r" else self.ltree
+        items = [metas[i] for i in tree.selection() if i in metas]
+        if which == "r":
+            items = [m for m in items if m.get("path")]
+        if not items:
+            return "break"
+        self._tc_clip = {"which": which, "items": items, "op": op}
+        self._log(tr("У буфері: {n} — {op}", n=len(items),
+                     op=tr("перемістити" if op == "move" else "копіювати")))
+        return "break"
+
+    def _tc_paste(self, which):
+        clip = getattr(self, "_tc_clip", None)
+        if not clip:
+            messagebox.showinfo(APP_NAME, tr(
+                "Буфер порожній. Спершу Ctrl+C або Ctrl+X на тому боці, "
+                "звідки брати."))
+            return "break"
+        if clip["which"] == which:
+            messagebox.showinfo(APP_NAME, tr(
+                "Вставити можна лише на протилежну панель: ця програма передає "
+                "між диском і хмарою, а не всередині одного боку."))
+            return "break"
+        self._tc_send(clip["which"], "move" if clip["op"] == "move" else None,
+                      srcs=clip["items"])
+        if clip["op"] == "move":
+            self._tc_clip = None
+        return "break"
 
     def _refresh_node(self, which, iid):
         """Перечитати вміст вузла, лишивши решту дерева розгорнутою.
@@ -3454,8 +3939,9 @@ class App(tk.Tk):
             return None
         return m["path"] if m["dir"] else str(Path(m["path"]).parent)
 
-    def _queue_upload(self):
-        srcs = [self.lmeta[i] for i in self.ltree.selection() if i in self.lmeta]
+    def _queue_upload(self, mode=None, srcs=None):
+        if srcs is None:
+            srcs = [self.lmeta[i] for i in self.ltree.selection() if i in self.lmeta]
         if not srcs:
             messagebox.showinfo(APP_NAME, tr("Треба виділити зліва папки або файли "
                                              "для вивантаження."))
@@ -3467,10 +3953,12 @@ class App(tk.Tk):
             return
         for m in srcs:
             name = Path(m["path"]).name or m["path"].replace("\\", "").replace(":", "")
-            self._add_job(Job(m["path"], dst, m["dir"], "up", name, m.get("size")))
+            self._add_job(Job(m["path"], dst, m["dir"], "up", name, m.get("size"),
+                              mode=mode))
 
-    def _queue_download(self):
-        srcs = [self.rmeta[i] for i in self.rtree.selection() if i in self.rmeta]
+    def _queue_download(self, mode=None, srcs=None):
+        if srcs is None:
+            srcs = [self.rmeta[i] for i in self.rtree.selection() if i in self.rmeta]
         srcs = [m for m in srcs if m.get("path")]
         if not srcs:
             messagebox.showinfo(APP_NAME, tr("Треба виділити справа папки або файли "
@@ -3483,15 +3971,27 @@ class App(tk.Tk):
             return
         for m in srcs:
             self._add_job(Job(self._remote_prefix() + m["path"], dst, m["dir"], "down",
-                              m.get("name") or m["path"].split("/")[-1], m.get("size")))
+                              m.get("name") or m["path"].split("/")[-1], m.get("size"),
+                              mode=mode))
+
+    @staticmethod
+    def _job_arrow(job: Job) -> str:
+        return ("⬆" if job.direction == "up" else "⬇") \
+            + ("✂" if job.mode == "move" else "")
 
     def _add_job(self, job: Job):
         self.jobs.append(job)
-        arrow = "⬆" if job.direction == "up" else "⬇"
-        iid = self.qtree.insert("", "end",
-                                values=(arrow, job.src, job.dst_full(self.var_mode.get())))
+        arrow = self._job_arrow(job)
+        dst = job.dst_full(self.var_mode.get())
+        iid = self.qtree.insert("", "end", values=(arrow, job.src, dst))
         self.job_rows[id(job)] = iid
         self._sync_summaries()
+        # слід у журналі: інакше при згорнутій черзі незрозуміло, чи клавіша
+        # взагалі спрацювала
+        # a trace in the log: with the queue collapsed there is otherwise no way
+        # to tell whether the key did anything at all
+        self._log(tr("+ у чергу: {arrow} {src}  →  {dst}",
+                     arrow=arrow, src=job.src, dst=dst))
         if self.worker and self.worker.is_alive():
             self._log(tr("Додано в чергу під час роботи: {name} — "
                          "піде одразу після поточних", name=job.name))
@@ -3525,7 +4025,7 @@ class App(tk.Tk):
         elif not state:
             self.job_state.pop(id(job), None)
         mark = {"run": "▶", "ok": "✓", "fail": "!", "skip": "–"}.get(state, "")
-        arrow = "⬆" if job.direction == "up" else "⬇"
+        arrow = self._job_arrow(job)
         vals = list(self.qtree.item(iid, "values"))
         vals[0] = f"{mark}{arrow}" if mark else arrow
         self.qtree.item(iid, values=vals)
@@ -3588,7 +4088,12 @@ class App(tk.Tk):
                 icon="warning")
             if not ok:
                 return
-        if mode == "move" and not self.var_dry.get():
+        # F6 і Ctrl+X ставлять переміщення в окреме завдання, тому питати
+        # треба й тоді, коли у формі стоїть «Копіювати»
+        # F6 and Ctrl+X put a move into a single job, so the question has to
+        # be asked even when the form says «Copy»
+        if (mode == "move" or any(j.mode == "move" for j in self.jobs)) \
+                and not self.var_dry.get():
             if not messagebox.askyesno(
                     APP_NAME,
                     tr("Режим MOVE видалить файли з джерела після передачі.\n"
@@ -3669,6 +4174,10 @@ class App(tk.Tk):
                     self._apply_size(*payload)
                 elif kind == "rdel":
                     self._after_delete(*payload)
+                elif kind == "access":
+                    self._show_access(*payload)
+                elif kind == "shared":
+                    self._after_share(*payload)
                 elif kind == "jobdone":
                     self._mark_job(payload[0], payload[1])
                 elif kind == "plan":
@@ -4030,6 +4539,16 @@ class App(tk.Tk):
     def _select_log_all(self, _evt=None):
         self.log.tag_add("sel", "1.0", "end-1c")
         return "break"
+
+    def _on_callback_error(self, exc, val, tb):
+        """Помилка в обробнику події — у журнал, а не в нікуди.
+
+        An error in an event handler goes to the log instead of nowhere.
+        """
+        text = "".join(traceback.format_exception(exc, val, tb))
+        self._log(tr("[ЗБІЙ] {err}", err=f"{exc.__name__}: {val}"))
+        for line in text.rstrip().splitlines():
+            self._log("    " + line)
 
     def _log_menu_popup(self, e):
         self.log.focus_set()

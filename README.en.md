@@ -453,6 +453,98 @@ large only»**. Order does not matter, the size filters pick what belongs.
 The «Extra flags» field stays yours: the transfer type only fills it in, and
 you can edit it by hand for a particular case.
 
+### Total Commander keys
+
+The usual file-manager keys work:
+
+| Key | What it does |
+|---|---|
+| **F5** | queue the selection for copying into the folder selected on the opposite pane |
+| **F6** | the same, but as a move — the source is deleted after the transfer |
+| **Ctrl+C** / **Ctrl+X** | take the selection into the buffer: to copy or to move |
+| **Ctrl+V** | paste the buffer into the folder selected on this pane |
+| **Tab** | switch to the other pane |
+| **Space** | measure the selected folders |
+| **Shift+Alt+Enter** | measure every folder inside the current one |
+| **Ctrl+R** | re-read the selected folder without collapsing the tree |
+
+The keys transfer nothing straight away — they only **queue**, exactly like
+the arrow buttons. Start still begins the transfer, so a stray keystroke
+spoils nothing: the job is visible in the queue and can be removed.
+
+Jobs from **F6** and **Ctrl+X** carry scissors in the queue (`⬆✂`) and move
+regardless of what «What to do with the files» says: the move mode belongs to
+that job alone, the rest of the queue stays a copy. Before the start the
+program asks anyway, since a move deletes the source.
+
+Ctrl+V works only **into the opposite pane**: the program transfers between
+the disk and the cloud, not within one side. Copying inside Google Drive
+itself is a separate thing, not there yet.
+
+Ctrl+R instead of F5 — because F5 now does the copying. F5 used to refresh
+the tree.
+
+The keys do not depend on where the cursor is: they look at the **active
+pane**, not at focus. The active one is whichever you touched last — its
+`Selected:` caption turns blue. Tab switches. So F5 fires even when you
+have just clicked a button or a checkbox in the form.
+
+Inside text fields and the log the keys stay ordinary: Ctrl+C there copies
+the text instead of putting a folder into the buffer.
+
+### Access and the link to a cloud folder
+
+A right click on a row of the right-hand tree opens a menu:
+
+| Item | What it does |
+|---|---|
+| **🔗 Copy link** | puts the Google Drive link to the folder or file on the clipboard |
+| **🔒 Check access** | shows who they are open to |
+| **🌐 Open access by link** | lets anyone holding the link view it |
+| **🔑 Close access by link** | revokes that permission |
+| **Σ Folder size**, **⬇ Download**, **＋ New folder**, **🗑 Delete** | the same as the buttons above the tree |
+
+The link is built from the identifier that arrives together with the folder
+listing, so copying makes no request at all and is instant. Several rows can
+be selected — then the clipboard gets a `name ⇥ link` column.
+
+The access check reads the real Google Drive permissions and colours the
+rows:
+
+| Colour | What it means |
+|---|---|
+| orange | **open by link** — anyone holding the link can get in; next to it says whether they are only a reader or a writer |
+| orange | **open to the domain** — the whole organisation sees it |
+| blue | closed by link, but shared with specific people — their addresses are shown |
+| green | closed, the owner alone |
+| grey | no permissions came back, or the row is no longer in the cloud |
+
+Rows open by link come first: those are what people are looking for. At the
+bottom — how many were found, and two buttons: copy the table (headers
+included) or just the links.
+
+The check makes **one request per folder**, not per row, so a dozen
+neighbouring folders cost the same as one.
+
+#### Opening access by link
+
+When the check says `Closed · owner only` and you need to share it after
+all — the same right click, the **🌐 Open access by link** item. The program
+asks first and lists exactly what it is about to open, and once you agree it
+puts the ready links on the clipboard.
+
+Access is opened **for viewing only**: whoever holds the link sees the
+contents but can change or delete nothing. They do not need to sign in to a
+Google account. Writer rights are not granted this way — that is done in
+Google Drive itself.
+
+**🔑 Close access by link** revokes the permission: links already handed out
+stop opening. Access granted to specific people by name stays — that is also
+removed in Google Drive.
+
+Both actions work on several selected rows at once, and the outcome for each
+one is visible in the log.
+
 ### Small things
 
 * the mouse wheel over combo boxes and spin boxes scrolls the form instead of
@@ -464,7 +556,7 @@ you can edit it by hand for a particular case.
   so you do not have to walk to it from the drive root every time;
   `✕ Remove from tree` removes that row while the folder stays on disk
   (the other button, `🗑 Delete`, is the one that deletes from disk)
-* `⟳` or **F5** — re-read the selected folder without collapsing the tree
+* `⟳` or **Ctrl+R** — re-read the selected folder without collapsing the tree
 * the grey strips under the trees and under the queue are draggable, the
   whole form scrolls
 * the window size, the tree and queue heights and the splitter position are
